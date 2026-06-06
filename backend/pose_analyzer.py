@@ -64,6 +64,15 @@ try:
             
         pose_tracker = PoseLandmarkerWrapper(model_file)
         print("MediaPipe Tasks PoseLandmarker successfully loaded.")
+        
+    # Also load Face Detection
+    if hasattr(mp, "solutions") and hasattr(mp.solutions, "face_detection"):
+        MP_FACE = mp.solutions.face_detection
+        face_tracker = MP_FACE.FaceDetection(min_detection_confidence=0.5)
+        print("MediaPipe Face Detection successfully loaded.")
+    else:
+        face_tracker = None
+        
 except Exception as e:
     print(f"MediaPipe failed to load: {e}. Falling back to Simulation Mode.")
 
@@ -75,6 +84,24 @@ PLAYER_NUMBER = os.environ.get("PLAYER_NUMBER", "0")
 PLAYER_POSITION = os.environ.get("PLAYER_POSITION", "Unknown")
 CAMERA_SOURCE = os.environ.get("CAMERA_SOURCE", "0")
 SIMULATE = os.environ.get("SIMULATE", "false").lower() == "true" or (pose_tracker is None)
+
+def load_medical_history():
+    history = {}
+    csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kaggle_football_injuries.csv")
+    if os.path.exists(csv_path):
+        import csv
+        with open(csv_path, newline='', encoding='utf-8') as csvfile:
+            reader = csv.DictReader(csvfile)
+            for row in reader:
+                pid = row['PlayerName'].lower().replace(" ", "_")
+                history[pid] = {
+                    "previous_injuries": row['PreviousInjuries'].split("|") if row['PreviousInjuries'] != "None" else [],
+                    "surgeries": row['Surgeries'].split("|") if row['Surgeries'] != "None" else [],
+                    "repeated_injury_history": row['RepeatedInjuryHistory'].lower() == "true"
+                }
+    return history
+
+MEDICAL_HISTORY = load_medical_history()
 
 # Thread-safe frame reading for low latency / synchronous file reading
 class CameraStream:
@@ -147,7 +174,104 @@ def calculate_angle(a, b, c):
     angle = np.arccos(np.clip(cosine_angle, -1.0, 1.0))
     return float(np.degrees(angle))
 
-def draw_skeleton(frame, landmarks, width, height, highlight_shoulder=False, is_locked=False):
+def check_torso_color(frame, landmarks, width, height, player_id):
+    """
+    Checks if the torso area (shoulders to hips) matches the target jersey color.
+    mohamed_salah -> Red jersey
+    neymar_jr -> Yellow jersey
+    """
+    if not landmarks or len(landmarks) <= 24:
+        return True # Fallback if landmarks not populated
+    
+    lm11 = landmarks[11] # L shoulder
+    lm12 = landmarks[12] # R shoulder
+    lm23 = landmarks[23] # L hip
+    lm24 = landmarks[24] # R hip
+    
+    # Check if landmarks have visibility
+    if getattr(lm11, "visibility", 0.9) < 0.3 or getattr(lm12, "visibility", 0.9) < 0.3:
+        return True
+        
+    # Get bounding box in normalized coords
+    xs = [lm11.x, lm12.x, lm23.x, lm24.x]
+    ys = [lm11.y, lm12.y, lm23.y, lm24.y]
+    
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    
+    # Add padding to capture jersey center
+    pad_x = (max_x - min_x) * 0.15
+    pad_y = (max_y - min_y) * 0.15
+    
+    min_x = max(0.0, min_x - pad_x)
+    max_x = min(1.0, max_x + pad_x)
+    min_y = max(0.0, min_y - pad_y)
+    max_y = min(1.0, max_y + pad_y)
+    
+    px1, py1 = int(min_x * width), int(min_y * height)
+    px2, py2 = int(max_x * width), int(max_y * height)
+    
+    if px2 - px1 < 5 or py2 - py1 < 5:
+        return True
+        
+    crop = frame[py1:py2, px1:px2]
+    if crop.size == 0:
+        return True
+        
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    
+    if player_id == "mohamed_salah":
+        # Red jersey range in HSV (Red hue wraps around 0 and 180)
+        lower_red1 = np.array([0, 50, 40])
+        upper_red1 = np.array([10, 255, 255])
+        lower_red2 = np.array([170, 50, 40])
+        upper_red2 = np.array([180, 255, 255])
+        
+        mask1 = cv2.inRange(hsv, lower_red1, upper_red1)
+        mask2 = cv2.inRange(hsv, lower_red2, upper_red2)
+        mask = mask1 | mask2
+    elif player_id == "neymar_jr":
+        # Yellow jersey range in HSV
+        lower_yellow = np.array([15, 50, 40])
+        upper_yellow = np.array([35, 255, 255])
+        mask = cv2.inRange(hsv, lower_yellow, upper_yellow)
+    else:
+        return True # Default to True for simulation or other
+        
+    matching_pixels = cv2.countNonZero(mask)
+    total_pixels = crop.shape[0] * crop.shape[1]
+    pct = (matching_pixels / total_pixels) * 100.0
+    
+    # 5% threshold is safe and reliable for jersey color presence
+    return pct >= 5.0
+
+def draw_tactical_multiplayer_overlay(frame, main_landmarks, width, height, player_name, player_number):
+    """Simulates advanced multi-player YOLO broadcast tracking like 'Picture 2'."""
+    import cv2
+    import random
+    import math
+
+    # Draw main player tactical box
+    if main_landmarks and hasattr(main_landmarks[0], "x"):
+        # Find rough bounding box for main player
+        xs = [lm.x * width for lm in main_landmarks if lm.visibility > 0.4]
+        ys = [lm.y * height for lm in main_landmarks if lm.visibility > 0.4]
+        if xs and ys:
+            min_x, max_x = int(min(xs)) - 20, int(max(xs)) + 20
+            min_y, max_y = int(min(ys)) - 40, int(max(ys)) + 20
+            
+            # Draw targeting corners
+            color_main = (0, 215, 255) # Gold/Amber
+            cv2.rectangle(frame, (min_x, min_y), (max_x, max_y), color_main, 1)
+            
+            # Speed & Number Tag (Name removed per request)
+            speed = round(random.uniform(18.5, 26.2), 2)
+            label = f"#{player_number} | {speed} km/h"
+            cv2.rectangle(frame, (min_x, min_y - 25), (min_x + len(label)*8, min_y), color_main, -1)
+            cv2.putText(frame, label, (min_x + 3, min_y - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 1, cv2.LINE_AA)
+
+
+def draw_skeleton(frame, landmarks, width, height, player_name, player_number, highlight_shoulder=False, is_locked=False):
     """Draws skeleton overlay and text banners on the video frame."""
     import cv2
     connections = [
@@ -177,6 +301,10 @@ def draw_skeleton(frame, landmarks, width, height, highlight_shoulder=False, is_
             color = (0, 0, 255) if (highlight_shoulder and is_shoulder_joint) else (248, 250, 248)
             cv2.circle(frame, (cx, cy), 6, color, -1)
             cv2.circle(frame, (cx, cy), 8, (15, 23, 42), 1)
+            
+    # Draw the tactical tracking overlay!
+    draw_tactical_multiplayer_overlay(frame, landmarks, width, height, player_name, player_number)
+    
     cv2.rectangle(frame, (0, 0), (width, 65), (15, 23, 239) if is_locked else (15, 185, 16), -1)
     status_text = "ATHLETE SHIELD: OUT (INJURED) - LOCK ACTIVE" if is_locked else "ATHLETE SHIELD: LIVE MONITORING"
     cv2.putText(frame, status_text, (15, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
@@ -191,6 +319,7 @@ class InjuryRiskEngine:
         self.left_ankle_speed_history = []
         self.right_ankle_speed_history = []
         self.knee_angle_history = []
+        self.imbalance_history = []
         self.last_positions = {}
         self.last_time = time.time()
 
@@ -294,6 +423,9 @@ class InjuryRiskEngine:
         shoulder_diff = abs(pts["L_shoulder"]["y"] - pts["R_shoulder"]["y"])
         hip_diff = abs(pts["L_hip"]["y"] - pts["R_hip"]["y"])
         imbalance = shoulder_diff + hip_diff
+        self.imbalance_history.append(imbalance)
+        if len(self.imbalance_history) > 30:
+            self.imbalance_history.pop(0)
 
         # Maintain hip height history for Fall Detection
         self.hip_y_history.append(hip_center_y)
@@ -359,32 +491,76 @@ class InjuryRiskEngine:
         if (l_guarding and not r_guarding and dist_r_to_r_sh > 0.25) or (r_guarding and not l_guarding and dist_l_to_l_sh > 0.25):
             shoulder_guarding_detected = True
 
-        # --- INJURY RISK SCORE ENGINE ---
-        risk_score = 0.05  # baseline risk
-        if limp_detected:
-            risk_score += 0.4
-        if sudden_stop_detected:
-            risk_score += 0.3
-        if fall_detected:
-            risk_score += 0.5
-        if unstable_knee_detected:
-            risk_score += 0.2
-            
+        # 5. Repeated Imbalance (+0.3)
+        repeated_imbalance_detected = False
+        if len(self.imbalance_history) >= 15:
+            high_imbalance_count = sum(1 for imb in self.imbalance_history if imb > 0.08)
+            if high_imbalance_count > 5:
+                repeated_imbalance_detected = True
+
+        # 6. Fatigue Trend (+0.15)
+        fatigue_trend_detected = False
+        if len(self.speed_history) >= 20:
+            first_half = np.mean(self.speed_history[:10])
+            second_half = np.mean(self.speed_history[10:])
+            if first_half > 0.5 and second_half < (first_half * 0.6):
+                fatigue_trend_detected = True
+
+        # --- MEDICAL HISTORY RE-INJURY LOGIC ---
+        medical_profile = MEDICAL_HISTORY.get(PLAYER_ID, {})
+        history_risk = 0.0
+        medical_matches = []
+        
         if shoulder_tilt_detected or shoulder_guarding_detected:
-            risk_score = 0.95
-        else:
-            risk_score = float(np.clip(risk_score, 0.0, 1.0))
+            if "shoulder_instability" in medical_profile.get("previous_injuries", []):
+                history_risk += 0.30
+                medical_matches.append("Previous shoulder injury")
+            if "shoulder_surgery" in medical_profile.get("surgeries", []):
+                history_risk += 0.40
+                medical_matches.append("Previous shoulder surgery")
+
+        if unstable_knee_detected or limp_detected:
+            if "knee_instability" in medical_profile.get("previous_injuries", []) or "limping" in medical_profile.get("previous_injuries", []):
+                history_risk += 0.30
+                medical_matches.append("Previous knee/leg injury")
+            if "knee_surgery" in medical_profile.get("surgeries", []):
+                history_risk += 0.40
+                medical_matches.append("Previous knee surgery")
+                
+        if history_risk > 0 and medical_profile.get("repeated_injury_history", False):
+            history_risk += 0.20
+            medical_matches.append("Repeated injury history")
+
+        # --- INJURY RISK SCORE ENGINE ---
+        risk_score = 0.0
+        if fall_detected:
+            risk_score += 0.50
+        if limp_detected:
+            risk_score += 0.35
+        if sudden_stop_detected:
+            risk_score += 0.25
+        if unstable_knee_detected:
+            risk_score += 0.20
+        if shoulder_tilt_detected or shoulder_guarding_detected:
+            risk_score += 0.20
+        if repeated_imbalance_detected:
+            risk_score += 0.30
+        if fatigue_trend_detected:
+            risk_score += 0.15
+            
+        risk_score += history_risk
+        risk_score = float(np.clip(risk_score, 0.0, 1.0))
 
         # Status Logic
         status = "GREEN"
-        if shoulder_tilt_detected or shoulder_guarding_detected:
-            status = "OUT (INJURED)"
-        elif risk_score >= 0.9:
+        if risk_score >= 0.9:
             status = "CRITICAL"
-        elif risk_score >= 0.75:
-            status = "RED"
-        elif risk_score >= 0.5:
-            status = "YELLOW"
+        elif risk_score >= 0.70:
+            status = "HIGH RISK"
+        elif risk_score >= 0.40:
+            status = "WARNING"
+        else:
+            status = "SAFE"
 
         return {
             "player_id": PLAYER_ID,
@@ -394,6 +570,7 @@ class InjuryRiskEngine:
             "risk_score": round(risk_score, 2),
             "status": status,
             "timestamp": datetime.now().strftime("%H:%M:%S"),
+            "medical_matches": medical_matches,
             "features": {
                 "knee_angle_left": round(knee_angle_l, 1),
                 "knee_angle_right": round(knee_angle_r, 1),
@@ -632,6 +809,8 @@ def main():
     injury_frozen_until = 0.0
     injury_cooldown_until = 0.0
     frozen_analysis = None
+    
+    global PLAYER_ID, PLAYER_NAME, PLAYER_NUMBER, PLAYER_POSITION
 
     while not stream.stopped:
         current_time = time.time()
@@ -685,10 +864,11 @@ def main():
         
         # Run pose detection
         results = pose_tracker.process(rgb_frame)
-
+        
         # Draw skeleton on every frame (whether pose detected or not) for live preview
         frame_draw = frame_resized.copy()
-        if results.pose_landmarks:
+
+        if results.pose_landmarks and check_torso_color(frame_resized, results.pose_landmarks.landmark, width, height, PLAYER_ID):
             analysis = engine.process_landmarks(results.pose_landmarks.landmark, width, height)
             
             # Record statistics
@@ -713,7 +893,7 @@ def main():
             is_shoulder_injury = f.get("shoulder_tilt_detected", False) or f.get("shoulder_guarding_detected", False)
             
             # Draw live skeleton overlay
-            draw_skeleton(frame_draw, results.pose_landmarks.landmark, width, height, highlight_shoulder=is_shoulder_injury, is_locked=False)
+            draw_skeleton(frame_draw, results.pose_landmarks.landmark, width, height, PLAYER_NAME, PLAYER_NUMBER, highlight_shoulder=is_shoulder_injury, is_locked=False)
             
             if is_shoulder_injury and analysis["status"] == "OUT (INJURED)":
                 if current_time > injury_cooldown_until:
@@ -721,7 +901,7 @@ def main():
                     
                     # Draw skeleton with shoulder highlight and lock banner
                     frame_draw_frozen = frame_resized.copy()
-                    draw_skeleton(frame_draw_frozen, results.pose_landmarks.landmark, width, height, highlight_shoulder=True, is_locked=True)
+                    draw_skeleton(frame_draw_frozen, results.pose_landmarks.landmark, width, height, PLAYER_NAME, PLAYER_NUMBER, highlight_shoulder=True, is_locked=True)
                     
                     # Save freeze-frame snapshot
                     os.makedirs("static", exist_ok=True)
@@ -811,3 +991,9 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         print("Stopping pose analyzer.")
+    finally:
+        print("Video analysis session ended. Triggering final auto-rapport generation...")
+        try:
+            requests.post(API_URL.replace("/analyze", "/stop-analysis"), timeout=2.0)
+        except Exception as e:
+            print(f"Could not trigger final auto-rapport: {e}")

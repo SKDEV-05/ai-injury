@@ -1,0 +1,17 @@
+PlayerName,PreviousInjuries,Surgeries,RepeatedInjuryHistory
+Mohamed Salah,shoulder_instability|hamstring_strain,None,False
+Lionel Messi,knee_instability|limping|hamstring_tear,knee_surgery,True
+Cristiano Ronaldo,knee_instability|ankle_sprain,knee_surgery,True
+Neymar Jr,ankle_sprain|metatarsal_fracture|acl_tear,ankle_surgery|acl_surgery,True
+Kevin De Bruyne,hamstring_tear|facial_fracture|knee_instability,facial_surgery,True
+Virgil van Dijk,acl_tear|knee_instability,acl_surgery,False
+Sergio Ramos,calf_strain|shoulder_dislocation,shoulder_surgery,True
+Erling Haaland,hip_flexor_strain|muscle_fatigue,None,False
+Kylian Mbappe,ankle_sprain|calf_strain,None,False
+Paul Pogba,knee_instability|meniscus_tear|ankle_sprain,meniscus_surgery,True
+Gareth Bale,calf_strain|knee_instability|ankle_sprain,ankle_surgery,True
+Marco Reus,acl_tear|ankle_sprain|knee_instability,acl_surgery,True
+Eden Hazard,ankle_fracture|hamstring_strain,ankle_surgery,True
+Zlatan Ibrahimovic,acl_tear|knee_instability,acl_surgery,True
+Ansu Fati,meniscus_tear|hamstring_strain,meniscus_surgery,True
+Ousmane Dembele,hamstring_tear|thigh_muscle_rupture,hamstring_surgery,True

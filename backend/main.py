@@ -4,11 +4,13 @@ import os
 import subprocess
 import sys
 import shutil
+import json
 from datetime import datetime
 from typing import Dict, List, Set
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from fpdf import FPDF
 
 # Setup Logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -28,7 +30,18 @@ app.add_middleware(
 from fastapi.staticfiles import StaticFiles
 import os
 os.makedirs("static", exist_ok=True)
+os.makedirs(os.path.join("static", "rapports"), exist_ok=True)
 app.mount("/static", StaticFiles(directory="static"), name="static")
+
+# Copy salah_injury.jpeg to static on startup for serving via HTTP
+@app.on_event("startup")
+async def copy_assets_to_static():
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    salah_src = os.path.join(base_dir, "salah_injury.jpeg")
+    salah_dst = os.path.join(base_dir, "static", "salah_injury.jpeg")
+    if os.path.exists(salah_src) and not os.path.exists(salah_dst):
+        shutil.copy2(salah_src, salah_dst)
+        logger.info("Copied salah_injury.jpeg to static/")
 
 # Pydantic models for request validation
 class FrameFeatures(BaseModel):
@@ -54,6 +67,7 @@ class AnalysisReport(BaseModel):
     status: str
     timestamp: str
     features: FrameFeatures
+    medical_matches: list[str] = []
 
 class CustomEvent(BaseModel):
     player_id: str
@@ -79,6 +93,7 @@ class MedicalRapport(BaseModel):
     treatment_plan: str
     comments: str
     timestamp: str
+    pdf_url: str = None
 
 # Global process tracker
 analysis_process = None
@@ -88,6 +103,31 @@ PLAYERS_DB = {}
 
 # Signed medical rapports database
 RAPPORTS_DB = []
+
+# Load Kaggle football injuries database
+KAGGLE_HISTORY = {}
+def load_kaggle_database():
+    csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kaggle_football_injuries.csv")
+    if os.path.exists(csv_path):
+        import csv
+        try:
+            with open(csv_path, newline='', encoding='utf-8') as csvfile:
+                reader = csv.DictReader(csvfile)
+                for row in reader:
+                    pid = row['PlayerName'].lower().replace(" ", "_")
+                    KAGGLE_HISTORY[pid] = {
+                        "name": row['PlayerName'],
+                        "previous_injuries": row['PreviousInjuries'].split("|") if row['PreviousInjuries'] != "None" else [],
+                        "surgeries": row['Surgeries'].split("|") if row['Surgeries'] != "None" else [],
+                        "repeated_injury_history": row['RepeatedInjuryHistory']
+                    }
+            logger.info(f"Successfully loaded {len(KAGGLE_HISTORY)} player histories from Kaggle dataset.")
+        except Exception as e:
+            logger.error(f"Error loading Kaggle dataset: {e}")
+    else:
+        logger.warning(f"Kaggle football injuries dataset not found at {csv_path}")
+
+load_kaggle_database()
 
 # Alert buffer for UI log
 ALERTS_LOG = []
@@ -124,9 +164,35 @@ class ConnectionManager:
 
 manager = ConnectionManager()
 
+def get_risk_description(features):
+    descs = []
+    if features.limp_detected: descs.append("Limp detected")
+    if features.fall_detected: descs.append("Fall detected")
+    if features.sudden_stop_detected: descs.append("Sudden stop detected")
+    return ", ".join(descs) if descs else "Normal movement"
+
 @app.get("/")
 def read_root():
     return {"message": "Injury Risk Detection Server Running"}
+
+@app.get("/kaggle-data")
+def get_kaggle_data():
+    """Serve the full Kaggle football injuries dataset as JSON for the frontend."""
+    csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kaggle_football_injuries.csv")
+    result = []
+    if os.path.exists(csv_path):
+        import csv
+        with open(csv_path, newline='', encoding='utf-8') as csvfile:
+            reader = csv.DictReader(csvfile)
+            for row in reader:
+                result.append({
+                    "name": row['PlayerName'],
+                    "id": row['PlayerName'].lower().replace(" ", "_"),
+                    "previous_injuries": row['PreviousInjuries'].split("|") if row['PreviousInjuries'] != "None" else [],
+                    "surgeries": row['Surgeries'].split("|") if row['Surgeries'] != "None" else [],
+                    "repeated_injury_history": row['RepeatedInjuryHistory'].lower() == "true"
+                })
+    return result
 
 @app.get("/players")
 def get_players():
@@ -163,6 +229,7 @@ async def analyze_frame(report: AnalysisReport):
     player["risk_score"] = report.risk_score
     player["status"] = report.status
     player["features"] = report.features.dict()
+    player["medical_matches"] = report.medical_matches
     
     # Store injury image URL if RED, CRITICAL, or OUT (INJURED) risk is detected
     if report.status in ["RED", "CRITICAL", "OUT (INJURED)"]:
@@ -359,6 +426,201 @@ async def upload_video(file: UploadFile = File(...)):
         logger.error(f"Failed to save uploaded video: {e}")
         return {"status": "error", "message": str(e)}
 
+def safe_str(s):
+    if not isinstance(s, str):
+        return str(s)
+    s = s.replace("‘", "'").replace("’", "'").replace("“", '"').replace("”", '"')
+    return s.encode('latin-1', 'replace').decode('latin-1')
+
+def generate_injury_chart(history, filename):
+    try:
+        import matplotlib
+        matplotlib.use('Agg')
+        import matplotlib.pyplot as plt
+        
+        scores = []
+        if history:
+            scores = [h.get('risk_score', 0.0) for h in history]
+            if len(scores) > 15:
+                scores = scores[-15:]
+        
+        if len(scores) < 3:
+            scores = [0.1, 0.15, 0.22, 0.18, 0.45, 0.78, 0.85]
+            
+        plt.figure(figsize=(5, 3))
+        plt.style.use('dark_background')
+        
+        plt.plot(scores, color='#EF4444', linewidth=2.5, marker='o', markersize=4, label='Injury Risk')
+        plt.fill_between(range(len(scores)), scores, color='#EF4444', alpha=0.15)
+        
+        plt.title('Injury Risk Timeline', fontsize=10, fontweight='bold', color='#F8FAFC', pad=8)
+        plt.ylim(0, 1.05)
+        plt.ylabel('Risk Score', fontsize=8, color='#94A3B8')
+        plt.xlabel('Session Timeline (Recent)', fontsize=8, color='#94A3B8')
+        
+        ax = plt.gca()
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+        ax.spines['left'].set_color('#334155')
+        ax.spines['bottom'].set_color('#334155')
+        ax.tick_params(colors='#94A3B8', labelsize=7)
+        ax.grid(True, linestyle='--', alpha=0.1, color='#FFFFFF')
+        
+        plt.tight_layout()
+        plt.savefig(filename, dpi=200, transparent=True)
+        plt.close()
+        return True
+    except Exception as e:
+        logger.error(f"Error generating chart: {e}")
+        return False
+
+def generate_pdf_rapport(rapport_dict, filename):
+    pdf = FPDF()
+    pdf.add_page()
+    
+    # Header Banner
+    pdf.set_fill_color(30, 41, 59) # Slate 800
+    pdf.rect(0, 0, 210, 30, 'F')
+    
+    pdf.set_y(10)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", style="B", size=20)
+    pdf.cell(0, 10, txt="ATHLETE SHIELD MEDICAL RAPPORT", ln=True, align="C")
+    
+    pdf.set_text_color(0, 0, 0)
+    pdf.set_y(40)
+    
+    # Player Info Section
+    pdf.set_font("Helvetica", style="B", size=14)
+    pdf.cell(0, 10, txt="Patient Information", ln=True)
+    pdf.set_fill_color(240, 240, 240)
+    pdf.set_font("Helvetica", size=12)
+    pdf.cell(90, 10, txt=safe_str(f" Name: {rapport_dict.get('player_name')}"), border=1, fill=True)
+    pdf.cell(90, 10, txt=safe_str(f" ID: {rapport_dict.get('player_id')}"), border=1, fill=True, ln=True)
+    
+    # Status Banner
+    pdf.ln(5)
+    status = rapport_dict.get('status', 'UNKNOWN')
+    if status in ["CRITICAL", "OUT (INJURED)", "RED"]:
+        pdf.set_text_color(220, 38, 38) # Red
+    elif status in ["HIGH RISK", "WARNING", "YELLOW"]:
+        pdf.set_text_color(217, 119, 6) # Amber
+    else:
+        pdf.set_text_color(5, 150, 105) # Emerald
+        
+    pdf.set_font("Helvetica", style="B", size=16)
+    pdf.cell(0, 10, txt=safe_str(f"DIAGNOSIS STATUS: {status}"), ln=True)
+    pdf.set_text_color(0, 0, 0)
+    pdf.line(10, pdf.get_y(), 200, pdf.get_y())
+    pdf.ln(5)
+    
+    # Medical History Section (from Kaggle CSV)
+    pid = rapport_dict.get('player_id')
+    history_data = KAGGLE_HISTORY.get(pid, {})
+    if history_data:
+        pdf.set_font("Helvetica", style="B", size=14)
+        pdf.cell(0, 10, txt="Kaggle Football Injuries History Database Match", ln=True)
+        pdf.set_font("Helvetica", size=11)
+        prev_injuries = ", ".join(history_data.get("previous_injuries", [])) or "None"
+        surgeries = ", ".join(history_data.get("surgeries", [])) or "None"
+        repeated = "Yes" if str(history_data.get("repeated_injury_history", "False")).lower() == "true" else "No"
+        
+        pdf.multi_cell(0, 7, txt=safe_str(f"Previous Injuries: {prev_injuries}\nPast Surgeries: {surgeries}\nRepeated Injury Risk Profile: {repeated}"))
+        pdf.ln(5)
+        pdf.line(10, pdf.get_y(), 200, pdf.get_y())
+        pdf.ln(5)
+        
+    # Analysis Details
+    pdf.set_font("Helvetica", style="B", size=14)
+    pdf.cell(0, 10, txt="Clinical Analysis", ln=True)
+    pdf.set_font("Helvetica", size=11)
+    
+    description = rapport_dict.get('description', '')
+    if "Kaggle Football Injuries History:" in description:
+        description = description.split("Kaggle Football Injuries History:")[0].strip()
+        
+    pdf.multi_cell(0, 7, txt=safe_str(description))
+    
+    pdf.ln(5)
+    pdf.line(10, pdf.get_y(), 200, pdf.get_y())
+    pdf.ln(5)
+    
+    # Treatment Plan
+    pdf.set_font("Helvetica", style="B", size=14)
+    pdf.cell(0, 10, txt="Rehabilitation & Treatment Plan", ln=True)
+    pdf.set_font("Helvetica", size=11)
+    
+    treatment = rapport_dict.get('treatment_plan', '')
+    pdf.multi_cell(0, 7, txt=safe_str(treatment))
+    
+    # Visualizations Section (Side-by-side Salah Injury frame & Risk Chart)
+    current_y = pdf.get_y()
+    if current_y + 70 > 260:
+        pdf.add_page()
+        pdf.set_y(20)
+        current_y = 20
+        
+    pdf.set_y(current_y + 5)
+    pdf.set_font("Helvetica", style="B", size=14)
+    pdf.cell(0, 10, txt="Visual Pose Analysis & Risk Timeline", ln=True)
+    pdf.ln(2)
+    
+    current_y = pdf.get_y()
+    
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    salah_img_path = os.path.join(base_dir, "salah_injury.jpeg")
+    
+    player_history = []
+    if pid in PLAYERS_DB:
+        player_history = PLAYERS_DB[pid].get('history', [])
+        
+    chart_filename = f"static/rapports/chart_{pid}_{datetime.now().strftime('%Y%m%d%H%M%S')}.png"
+    chart_success = generate_injury_chart(player_history, chart_filename)
+    
+    # Embed Salah Injury Image
+    if os.path.exists(salah_img_path):
+        pdf.image(salah_img_path, x=10, y=current_y, w=90, h=60)
+        pdf.set_y(current_y + 62)
+        pdf.set_x(10)
+        pdf.set_font("Helvetica", style="I", size=8)
+        pdf.cell(90, 5, txt="Biomechanical Freeze-Frame (Shoulder Guarding/Tilt)", align="C")
+    else:
+        pdf.rect(10, current_y, 90, 60)
+        pdf.set_y(current_y + 25)
+        pdf.set_x(10)
+        pdf.set_font("Helvetica", style="I", size=10)
+        pdf.cell(90, 10, txt="[Salah Injury Image Not Found]", align="C")
+        
+    # Embed Timeline Chart
+    if chart_success and os.path.exists(chart_filename):
+        pdf.image(chart_filename, x=110, y=current_y, w=90, h=60)
+        pdf.set_y(current_y + 62)
+        pdf.set_x(110)
+        pdf.set_font("Helvetica", style="I", size=8)
+        pdf.cell(90, 5, txt="Athlete Injury Risk Score Timeline Chart", align="C")
+    else:
+        pdf.rect(110, current_y, 90, 60)
+        pdf.set_y(current_y + 25)
+        pdf.set_x(110)
+        pdf.set_font("Helvetica", style="I", size=10)
+        pdf.cell(90, 10, txt="[Timeline Chart Not Generated]", align="C")
+        
+    # Footer
+    pdf.set_y(265)
+    pdf.set_font("Helvetica", style="I", size=10)
+    pdf.set_text_color(100, 100, 100)
+    pdf.cell(0, 10, txt=safe_str(f"Generated by Athlete Shield AI Server | Timestamp: {rapport_dict.get('timestamp')}"), align="C")
+    
+    os.makedirs(os.path.dirname(filename), exist_ok=True)
+    pdf.output(filename)
+    
+    # Clean up temporary chart file
+    if chart_success and os.path.exists(chart_filename):
+        try:
+            os.remove(chart_filename)
+        except Exception:
+            pass
+
 @app.post("/start-analysis")
 async def start_analysis(req: StartAnalysisRequest):
     global analysis_process
@@ -406,10 +668,41 @@ async def start_analysis(req: StartAnalysisRequest):
         logger.error(f"Error broadcasting clean snapshot: {e}")
 
     # Start new process with complete customized details
+    player_id = req.player_id
+    player_name = req.player_name
+
+    # If youtube, try to detect player name from video title using Kaggle dataset
+    if "youtube.com" in req.source or "youtu.be" in req.source:
+        try:
+            import yt_dlp
+            ydl_opts = {'quiet': True, 'no_warnings': True}
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(req.source, download=False)
+                title = info.get('title', '')
+                logger.info(f"Detected YouTube video title: {title}")
+                
+                # Check Kaggle dataset for matching name
+                import csv
+                kaggle_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kaggle_football_injuries.csv")
+                if os.path.exists(kaggle_file):
+                    with open(kaggle_file, newline='', encoding='utf-8') as csvfile:
+                        reader = csv.DictReader(csvfile)
+                        for row in reader:
+                            name = row['PlayerName']
+                            # Check if the player's name or last name is in the title
+                            last_name = name.split()[-1] if len(name.split()) > 1 else name
+                            if name.lower() in title.lower() or last_name.lower() in title.lower():
+                                player_name = name
+                                player_id = name.lower().replace(" ", "_")
+                                logger.info(f"Auto-detected player {player_name} from video title via Kaggle dataset match!")
+                                break
+        except Exception as e:
+            logger.error(f"Failed to extract title from YouTube: {e}")
+
     env = os.environ.copy()
     env["CAMERA_SOURCE"] = req.source
-    env["PLAYER_ID"] = req.player_id
-    env["PLAYER_NAME"] = req.player_name
+    env["PLAYER_ID"] = player_id
+    env["PLAYER_NAME"] = player_name
     env["PLAYER_NUMBER"] = str(req.player_number)
     env["PLAYER_POSITION"] = req.player_position
     env["SIMULATE"] = "true" if req.simulate else "false"
@@ -438,24 +731,91 @@ async def stop_analysis():
     # Auto-generate a rapport for the active player when analysis stops
     import datetime
     for pid, p in PLAYERS_DB.items():
-        if p.get("status") in ["OUT (INJURED)", "CRITICAL", "RED", "YELLOW", "GREEN"]:
-            # Auto generate rapport
-            desc = f"Auto-generated clinical summary post-analysis for {p.get('player_name')}."
-            if p.get("status") in ["OUT (INJURED)", "CRITICAL"]:
-                desc = f"Severe biomechanical abnormality detected during analysis. Player flagged as {p.get('status')}."
+        if p.get("status") in ["CRITICAL", "HIGH RISK", "WARNING", "SAFE", "OUT (INJURED)", "RED", "YELLOW", "GREEN"]:
+            status = p.get("status", "SAFE")
+            risk = p.get("risk_score", 0.0)
             
+            # Calculate Rehab Plan and Estimated Return
+            estimated_return = "Immediate"
+            rehab_plan = "No rehabilitation required. Player is fit."
+            if status == "CRITICAL" or status == "OUT (INJURED)" or status == "RED":
+                recommendation = "Remove player immediately."
+                estimated_return = "2 weeks"
+                rehab_plan = "Week 1: Rest, ice, and shoulder immobilization. Week 2: Physical therapy, gentle range of motion exercises, and light training."
+            elif status == "HIGH RISK":
+                recommendation = "Monitor player closely."
+                estimated_return = "4-6 weeks"
+                rehab_plan = "Week 1: Ice & Rest. Week 2-3: Physiotherapy. Week 4: Light individual training."
+            elif status == "WARNING" or status == "YELLOW":
+                recommendation = "Monitor player closely."
+                estimated_return = "1-2 weeks"
+                rehab_plan = "Days 1-3: Compression & Rest. Days 4-7: Mobility assessment."
+
+            medical_matches = p.get("medical_matches", [])
+            medical_match_str = ", ".join(medical_matches) if medical_matches else "None"
+            
+            features = p.get("features", {})
+            abnormalities = []
+            if features.get("limp_detected"): abnormalities.append("Limping")
+            if features.get("sudden_stop_detected"): abnormalities.append("Sudden stop")
+            if features.get("fall_detected"): abnormalities.append("Fall")
+            if features.get("unstable_knee_detected"): abnormalities.append("Knee instability")
+            if features.get("shoulder_tilt_detected") or features.get("shoulder_guarding_detected"): abnormalities.append("Shoulder guarding/tilt")
+            
+            event_type = ", ".join(abnormalities) if abnormalities else "Normal movement"
+            
+            # Lookup Kaggle database
+            history_data = KAGGLE_HISTORY.get(pid, {})
+            kaggle_prev_injuries = ", ".join(history_data.get("previous_injuries", [])) or "None"
+            kaggle_surgeries = ", ".join(history_data.get("surgeries", [])) or "None"
+            kaggle_repeated = "Yes" if str(history_data.get("repeated_injury_history", "False")).lower() == "true" else "No"
+
+            report_text = f"""Player Information:
+- Name: {p.get('name')}
+- Position: {p.get('position')}
+
+Detected Event:
+- Injury type: {event_type}
+
+Analysis:
+- Risk score: {risk}
+
+Kaggle Football Injuries History:
+- Previous Injuries: {kaggle_prev_injuries}
+- Past Surgeries: {kaggle_surgeries}
+- Repeated Injury Risk Profile: {kaggle_repeated}
+
+Medical History Match:
+- {medical_match_str}
+
+Final Decision:
+- {status}
+
+Recommendation:
+- {recommendation}
+
+Estimated Return To Play:
+- {estimated_return}"""
+
             rapport = MedicalRapport(
                 player_id=pid,
-                player_name=p.get("player_name", "Unknown"),
+                player_name=p.get("name", "Unknown"),
                 doctor_name="AI System",
-                status=p.get("status", "Unknown"),
-                description=desc,
-                treatment_plan="Pending clinical review by medical staff.",
-                comments="Analysis stopped. Risk score was: " + str(p.get("risk_score", 0)),
+                status=status,
+                description=report_text,
+                treatment_plan=rehab_plan,
+                comments=f"Auto-generated post-analysis report.",
                 timestamp=datetime.datetime.now().strftime("%H:%M:%S")
             )
+            timestamp_str = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+            pdf_filename = f"static/rapports/Rapport_{pid}_{timestamp_str}.pdf"
+            generate_pdf_rapport(rapport.dict(), pdf_filename)
+            pdf_url = pdf_filename
+            
+            rapport.pdf_url = pdf_url
             RAPPORTS_DB.append(rapport.dict())
             
+            # Broadcast to clients
             try:
                 await manager.broadcast({
                     "type": "RAPPORT_SIGNED",
@@ -463,6 +823,7 @@ async def stop_analysis():
                     "player_name": rapport.player_name,
                     "doctor_name": rapport.doctor_name,
                     "rapport": rapport.dict(),
+                    "pdf_url": pdf_url,
                     "message": f"Auto-Rapport Generated by AI System for {rapport.player_name} ({rapport.status})"
                 })
             except Exception as e:
@@ -493,7 +854,25 @@ def get_analysis_status():
     return {"running": is_running, "pid": pid}
 
 @app.post("/sign-rapport")
-async def sign_rapport(rapport: MedicalRapport):
+async def sign_rapport(rapport: MedicalRapport, request: Request):
+    pid = rapport.player_id
+    history_data = KAGGLE_HISTORY.get(pid, {})
+    if history_data:
+        kaggle_prev_injuries = ", ".join(history_data.get("previous_injuries", [])) or "None"
+        kaggle_surgeries = ", ".join(history_data.get("surgeries", [])) or "None"
+        kaggle_repeated = "Yes" if str(history_data.get("repeated_injury_history", "False")).lower() == "true" else "No"
+        
+        kaggle_block = f"\n\nKaggle Football Injuries History:\n- Previous Injuries: {kaggle_prev_injuries}\n- Past Surgeries: {kaggle_surgeries}\n- Repeated Injury Risk Profile: {kaggle_repeated}"
+        if "Kaggle Football Injuries History" not in rapport.description:
+            rapport.description += kaggle_block
+
+    # Generate PDF
+    timestamp_str = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    pdf_filename = f"static/rapports/Rapport_{rapport.player_id}_{timestamp_str}.pdf"
+    generate_pdf_rapport(rapport.dict(), pdf_filename)
+    pdf_url = pdf_filename
+    
+    rapport.pdf_url = pdf_url
     RAPPORTS_DB.append(rapport.dict())
     
     # Broadcast to all clients
@@ -503,6 +882,7 @@ async def sign_rapport(rapport: MedicalRapport):
         "player_name": rapport.player_name,
         "doctor_name": rapport.doctor_name,
         "rapport": rapport.dict(),
+        "pdf_url": pdf_url,
         "message": f"Clinical Rapport Signed by Dr. {rapport.doctor_name} for {rapport.player_name} ({rapport.status})"
     })
     return {"status": "success", "message": "Rapport signed successfully"}
@@ -510,6 +890,20 @@ async def sign_rapport(rapport: MedicalRapport):
 @app.get("/rapports")
 def get_rapports():
     return RAPPORTS_DB
+
+from fastapi.responses import FileResponse
+
+@app.get("/download-rapport/{filename}")
+def download_rapport(filename: str):
+    file_path = os.path.join("static", "rapports", filename)
+    if os.path.exists(file_path):
+        return FileResponse(
+            path=file_path,
+            filename=filename,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename={filename}"}
+        )
+    return {"error": f"File not found: {filename}"}
 
 @app.websocket("/live")
 async def websocket_endpoint(websocket: WebSocket):

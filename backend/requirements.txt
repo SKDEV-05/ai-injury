@@ -4,3 +4,6 @@ websockets
 opencv-python
 numpy
 mediapipe
+fpdf2
+matplotlib
+yt-dlp
