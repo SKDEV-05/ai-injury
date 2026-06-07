@@ -92,25 +92,40 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
 
   // Pre-compiled diagnostic texts
   const anomaliesList: string[] = [];
-  if (f.limp_detected) anomaliesList.push("gait asymmetry / limping");
-  if (f.unstable_knee_detected) anomaliesList.push("knee joint instability / collapse");
-  if (f.sudden_stop_detected) anomaliesList.push("deceleration impact shock");
-  if (f.fall_detected) anomaliesList.push("unstable balance fall");
-  if (f.shoulder_tilt_detected || f.shoulder_guarding_detected) anomaliesList.push("shoulder trauma / pain guarding");
+  if (f.limp_detected) anomaliesList.push("asymetrie de la marche / boiterie");
+  if (f.unstable_knee_detected) anomaliesList.push("instabilite articulaire / affaissement du genou");
+  if (f.sudden_stop_detected) anomaliesList.push("deceleration brutale");
+  if (f.fall_detected) anomaliesList.push("perte d'equilibre / chute");
+  if (f.shoulder_tilt_detected || f.shoulder_guarding_detected) anomaliesList.push("traumatisme de l'epaule / protection");
 
   const computedDescription = anomaliesList.length > 0 
-    ? `AI Biomechanical analysis detected: ${anomaliesList.join(", ")}. Peak risk stress level reached ${peakRiskPct}%.`
-    : `Elevated joint stress metrics detected. Peak risk stress level reached ${peakRiskPct}%.`;
+    ? `L'analyse biomecanique de l'IA a detecte : ${anomaliesList.join(", ")}. Le niveau maximal de risque a atteint ${peakRiskPct}%.`
+    : `Des indicateurs eleves de surcharge articulaire ont ete detectes. Le niveau de risque maximal a atteint ${peakRiskPct}%.`;
     
-  const computedTreatment = f.shoulder_tilt_detected || f.shoulder_guarding_detected
-    ? "1. Immediate pitch-side substitution. 2. Ice compression and arm sling stabilization. 3. Refer for shoulder MRI/X-ray scan. 4. Restricted training for 2 weeks."
+  const computedTreatment = f.unstable_knee_detected || f.limp_detected
+    ? "PLAN DE REEDUCATION (6-9 MOIS) - FOOTBALL (RAJA) :\n" +
+      "• Mois 1 : Controle de l'oedeme, flexion passive (<90 deg), renforcement du haut du corps. Nutrition : Proteines 2g/kg, collagene (10g/j), Vitamine C & Omega-3 (anti-inflammatoire).\n" +
+      "• Mois 2 : Flexion a 120 deg, marche normale sans bequilles, squats legers guides. Nutrition : Calcium (1000mg/j), Vitamine D (2000 UI/j), apport calorique controle.\n" +
+      "• Mois 3 : Flexion complete, proprioception active sur presse legere. Sport : Natation (bras uniquement, pas de brasse). Nutrition : Hydratation elevee (>3L/j), antioxydants (baies, epinards).\n" +
+      "• Mois 4-5 : Course rectiligne progressive sur tapis/pelouse. Sport : Footing continu leger et presse a cuisses. Nutrition : Augmentation des glucides complexes (riz, avoine) pour l'effort.\n" +
+      "• Mois 6-7 : Entrainement d'agilite avec changements de direction lineaires et pivots legers. Sport : Echelle de rythme, passes au sol sur le terrain du Raja. Nutrition : Creatine (3-5g/j).\n" +
+      "• Mois 8-9 : Integration progressive aux entrainements collectifs et tests physiques de match. Sport : Duels avec contact et match d'entrainement. Nutrition : Repas riche en glucides pre-effort."
+    : f.shoulder_tilt_detected || f.shoulder_guarding_detected
+    ? "PLAN DE REEDUCATION DE L'EPAULE (2-4 SEMAINES) :\n" +
+      "• Semaine 1 : Echarpe d'immobilisation de l'epaule, glacage (3x/j), mobilite passive poignet/doigts. Nutrition : Aliments anti-inflammatoires (poissons gras, avoine, baies).\n" +
+      "• Semaine 2 : Exercices pendulaires (Codman), mobilite passive assistee (<90 deg). Nutrition : Whey proteine, antioxydants. Activite : Velo elliptique sans impact.\n" +
+      "• Semaines 3-4 : Amplitude active complete, renforcement progressif avec elastiques legers. Nutrition : Magnesium, hydratation reguliere. Activite : Passes au pied, gainage dynamique."
     : f.fall_detected
-    ? "1. Substitute player. 2. Conduct concussion and head injury evaluation protocols. 3. Monitor joint range of motion (Spine/Hips/Knees) for 48 hours."
-    : "1. Ice therapy and localized joint compression. 2. Perform stride symmetry gate assessments before next training session. 3. Retrack joint ranges next match.";
+    ? "PROTOCOLE DE COMMOTION ET SUIVI ARTICULAIRE (48 HEURES) :\n" +
+      "• 24 Heures : Remplacement immediat. Repos sensoriel total et evaluation cognitive (protocole commotion). Nutrition : Hydratation et repas legers faciles a digerer.\n" +
+      "• 48 Heures : Evaluation clinique de la colonne, du bassin et des articulations des membres inferieurs. Nutrition : Apports en omega-3 pour le systeme nerveux."
+    : "SUIVI ET PREVENTION ACTIVE (MATCHS SUIVANTS) :\n" +
+      "• Match 1 : Cryotherapie de recuperation et compression articulaire. Nutrition : Hydratation riche en electrolytes (magnesium, potassium).\n" +
+      "• Match 2 : Analyse de la symetrie de la foulée par camera. Activite : Mobilisation articulaire legere pre-match.";
 
   const handleSignRapport = async () => {
     if (!doctorName) {
-      alert("Please enter Doctor's name.");
+      alert("Veuillez saisir le nom du medecin.");
       return;
     }
     setSubmitting(true);
@@ -126,18 +141,18 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
           status: player.status,
           description: computedDescription,
           treatment_plan: computedTreatment,
-          comments: comments || "No additional comments added.",
+          comments: comments || "Aucun commentaire additionnel.",
           timestamp: new Date().toLocaleTimeString()
         })
       });
       if (res.ok) {
         setSigned(true);
       } else {
-        alert("Failed to submit rapport to the server.");
+        alert("Echec de l'envoi du rapport au serveur.");
       }
     } catch (err) {
       console.error(err);
-      alert("Network error submitting rapport.");
+      alert("Erreur reseau lors de l'envoi du rapport.");
     } finally {
       setSubmitting(false);
     }
@@ -156,7 +171,7 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
         <div className="flex-1 flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={`${serverUrl}/static/salah_injury.jpeg`}
+            src={`${serverUrl}/static/hafidi_injury_image.png`}
             alt={player.name}
             className="w-12 h-12 rounded-xl object-cover border border-slate-700/50 shadow-lg hidden sm:block"
             onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
@@ -198,7 +213,7 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
             </svg>
             <div className="absolute flex flex-col items-center">
               <span className="text-2xl font-extrabold text-slate-100" style={{ color: statusColor }}>{currentRiskPct}%</span>
-              <span className="text-[8px] font-bold text-slate-500 uppercase tracking-widest">Current</span>
+              <span className="text-[8px] font-bold text-slate-500 uppercase tracking-widest">Actuel</span>
             </div>
           </div>
         </Card>
@@ -223,7 +238,7 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
             </svg>
             <div className="absolute flex flex-col items-center">
               <span className="text-2xl font-extrabold text-slate-100" style={{ color: peakStatusColor }}>{peakRiskPct}%</span>
-              <span className="text-[8px] font-bold text-slate-500 uppercase tracking-widest">Session Peak</span>
+              <span className="text-[8px] font-bold text-slate-500 uppercase tracking-widest">Pic de séance</span>
             </div>
           </div>
         </Card>
@@ -231,19 +246,19 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
         {/* Dynamic Summary Description */}
         <Card className="glass-card flex flex-col justify-center p-5 md:col-span-1 shadow-lg shadow-black/20 animate-fade-in" style={{ animationDelay: "200ms" }}>
           <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-            <Stethoscope className="w-3.5 h-3.5 text-emerald-400" /> Diagnostic Summary
+            <Stethoscope className="w-3.5 h-3.5 text-emerald-400" /> Résumé du diagnostic
           </h4>
           <p className="text-xs text-slate-300 leading-relaxed">
             {player.status === "OUT (INJURED)" ? (
               <span className="text-red-400 font-bold block mb-1">
-                ⚠️ CRITICAL LOCK: Shoulder Trauma Identified.
+                ⚠️ BLOCAGE CRITIQUE : Traumatisme d'épaule identifié.
               </span>
             ) : null}
             {peakRiskPct >= 75
-              ? `Medical Alert: Session peaked at ${peakRiskPct}% (${peakStatus}). Asymmetry, joint stress anomalies, or sudden fall impact detected. Substitution advised.`
+              ? `Alerte médicale : Le pic a atteint ${peakRiskPct}% (${peakStatus === "HIGH RISK" ? "RISQUE ÉLEVÉ" : peakStatus}). Asymétrie, anomalies de stress articulaire ou chute détectées. Remplacement conseillé.`
               : peakRiskPct >= 50
-              ? `Warning: Session peaked at ${peakRiskPct}% (${peakStatus}). Mild mechanical asymmetry or stride length variance detected. Monitor closely.`
-              : `Normal: Session peaked at ${peakRiskPct}% (${peakStatus}). All joint ranges and velocities within normal physiological thresholds.`}
+              ? `Avertissement : Le pic a atteint ${peakRiskPct}% (${peakStatus === "WARNING" ? "ATTENTION" : peakStatus}). Légère asymétrie mécanique ou variance de foulée détectée. Surveiller de près.`
+              : `Normal : Le pic a atteint ${peakRiskPct}% (${peakStatus === "SAFE" ? "SÉCURISÉ" : peakStatus}). Toutes les amplitudes articulaires et vitesses sont normales.`}
           </p>
         </Card>
       </div>
@@ -253,7 +268,7 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
         <Card className="glass-card shadow-xl shadow-black/20 animate-fade-in" style={{ animationDelay: "300ms" }}>
           <CardHeader className="pb-2 border-b border-slate-800/40">
             <CardTitle className="text-xs font-bold text-purple-400 uppercase tracking-wider flex items-center gap-1.5">
-              <Heart className="w-3.5 h-3.5" /> Kaggle Football Injuries Database — Historical Profile
+              <Heart className="w-3.5 h-3.5" /> Base de données des blessures de football Kaggle — Profil historique
             </CardTitle>
           </CardHeader>
           <CardContent className="p-4 space-y-4">
@@ -261,15 +276,15 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
               {/* Previous Injuries */}
               <div className="space-y-2">
                 <span className="text-[10px] font-bold text-slate-500 uppercase flex items-center gap-1">
-                  <AlertTriangle className="w-3 h-3 text-red-400" /> Previous Injuries
+                  <AlertTriangle className="w-3 h-3 text-red-400" /> Blessures antérieures
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {kaggleMatch.previous_injuries.length > 0 ? kaggleMatch.previous_injuries.map((inj, i) => (
                     <span key={i} className="injury-pill bg-red-500/10 text-red-400 border border-red-500/15">
-                      {inj.replace(/_/g, " ")}
+                      {inj.replace(/_/g, " ").replace("acl tear", "rupture LCA").replace("knee instability", "instabilite genou").replace("thigh muscle strain", "dechirure cuisse")}
                     </span>
                   )) : (
-                    <span className="text-[10px] text-slate-600">None recorded</span>
+                    <span className="text-[10px] text-slate-600">Aucune enregistrée</span>
                   )}
                 </div>
               </div>
@@ -277,29 +292,29 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
               {/* Surgeries */}
               <div className="space-y-2">
                 <span className="text-[10px] font-bold text-slate-500 uppercase flex items-center gap-1">
-                  <Stethoscope className="w-3 h-3 text-amber-400" /> Past Surgeries
+                  <Stethoscope className="w-3 h-3 text-amber-400" /> Chirurgies passées
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {kaggleMatch.surgeries.length > 0 ? kaggleMatch.surgeries.map((surg, i) => (
                     <span key={i} className="injury-pill bg-amber-500/10 text-amber-400 border border-amber-500/15">
-                      {surg.replace(/_/g, " ")}
+                      {surg.replace(/_/g, " ").replace("acl surgery", "chirurgie LCA").replace("knee surgery", "chirurgie genou")}
                     </span>
                   )) : (
-                    <span className="text-[10px] text-slate-600">None</span>
+                    <span className="text-[10px] text-slate-600">Aucune</span>
                   )}
                 </div>
               </div>
 
               {/* Repeat Risk */}
               <div className="space-y-2">
-                <span className="text-[10px] font-bold text-slate-500 uppercase">Repeated Injury Risk</span>
+                <span className="text-[10px] font-bold text-slate-500 uppercase">Risque de récidive</span>
                 <div>
                   <span className={`px-3 py-1 rounded-full text-[10px] font-extrabold uppercase ${
                     kaggleMatch.repeated_injury_history 
                       ? "bg-red-500/10 text-red-400 border border-red-500/20" 
                       : "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
                   }`}>
-                    {kaggleMatch.repeated_injury_history ? "⚠ HIGH — Repeated Injuries" : "✓ LOW — No Repeat Pattern"}
+                    {kaggleMatch.repeated_injury_history ? "⚠ ÉLEVÉ — Blessures répétitives" : "✓ FAIBLE — Pas de récurrence"}
                   </span>
                 </div>
               </div>
@@ -316,18 +331,18 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
             <Card className="glass-card border-red-500/20 overflow-hidden shadow-2xl shadow-black/40 animate-fade-in">
               <CardHeader className="pb-2 border-b border-slate-800/40">
                 <CardTitle className="text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <Activity className="w-3.5 h-3.5" /> AI Incident Freeze Frame
+                  <Activity className="w-3.5 h-3.5" /> Arrêt sur image de l'incident par l'IA
                 </CardTitle>
               </CardHeader>
               <CardContent className="p-0 relative bg-slate-950/60 aspect-video flex items-center justify-center">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={player.injury_image_url}
-                  alt="AI Injury Capture"
+                  alt="Capture de blessure par l'IA"
                   className="max-w-full max-h-full object-contain select-none"
                 />
                 <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-red-600/90 to-red-600/60 py-1.5 text-center text-[9px] font-extrabold tracking-widest text-white uppercase">
-                  System Locked at moment of injury
+                  Système verrouillé au moment de la blessure
                 </div>
               </CardContent>
             </Card>
@@ -337,7 +352,7 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
           <Card className="glass-card border-emerald-500/10 shadow-2xl shadow-black/40 flex flex-col justify-between animate-fade-in">
             <CardHeader className="pb-2 border-b border-slate-800/40">
               <CardTitle className="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5" /> Biomechanical Incident Rapport
+                <FileText className="w-3.5 h-3.5" /> Rapport d'incident biomécanique
               </CardTitle>
             </CardHeader>
             <CardContent className="p-4 space-y-3 text-xs flex-1 flex flex-col justify-between">
@@ -347,22 +362,22 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
                     <ShieldCheck className="w-6 h-6" />
                   </div>
                   <div>
-                    <h5 className="font-bold text-slate-200">Rapport Signed & Archived</h5>
+                    <h5 className="font-bold text-slate-200">Rapport signé & archivé</h5>
                     <p className="text-[10px] text-slate-500 mt-1">
-                      Submitted by Dr. {doctorName}. Web Socket broadcast completed successfully.
+                      Soumis par le Dr. {doctorName}. La diffusion WebSocket s'est terminée avec succès.
                     </p>
                   </div>
                 </div>
               ) : (
                 <div className="space-y-3 flex-1">
                   <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase">AI Clinical Diagnosis</span>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase">Diagnostic clinique de l'IA</span>
                     <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed bg-slate-950/60 p-2 rounded border border-slate-800/50">
                       {computedDescription}
                     </p>
                   </div>
                   <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase">Recommended Treatment Road Map</span>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase">Plan de traitement recommandé</span>
                     <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed bg-slate-950/60 p-2 rounded border border-slate-800/50">
                       {computedTreatment}
                     </p>
@@ -370,7 +385,7 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
                   <div className="grid grid-cols-1 gap-2 pt-1.5">
                     <div className="space-y-1">
                       <label className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1">
-                        <PenTool className="w-3 h-3 text-emerald-400" /> Physician Signature Name
+                        <PenTool className="w-3 h-3 text-emerald-400" /> Nom du médecin signataire
                       </label>
                       <input
                         type="text"
@@ -381,12 +396,12 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase">Doctor Clinical Remarks</label>
+                      <label className="text-[10px] font-bold text-slate-400 uppercase">Remarques cliniques du médecin</label>
                       <textarea
                         value={comments}
                         onChange={(e) => setComments(e.target.value)}
                         className="w-full h-16 bg-slate-950 border border-slate-800/50 rounded p-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500/50 transition-colors resize-none"
-                        placeholder="Add secondary clinical remarks or examination timings here..."
+                        placeholder="Ajoutez des remarques cliniques secondaires ou les horaires d'examen ici..."
                       />
                     </div>
                   </div>
@@ -401,11 +416,11 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
                 >
                   {submitting ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Submitting...
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Envoi en cours...
                     </>
                   ) : (
                     <>
-                      <ShieldCheck className="w-3.5 h-3.5" /> Sign & File Rapport
+                      <ShieldCheck className="w-3.5 h-3.5" /> Signer et archiver le rapport
                     </>
                   )}
                 </button>
@@ -421,7 +436,7 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
         <Card className="glass-card shadow-xl shadow-black/20 animate-fade-in">
           <CardHeader className="pb-2">
             <CardTitle className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-              Joint Stress Heatmap
+              Carte thermique du stress articulaire
             </CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col items-center justify-center min-h-[300px] relative">
@@ -468,9 +483,9 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
             </svg>
 
             <div className="flex gap-4 mt-4 text-[10px] text-slate-500 font-semibold uppercase tracking-wider">
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Healthy</span>
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Sain</span>
               <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500" /> Stress</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" /> Guarding</span>
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" /> Protection</span>
             </div>
           </CardContent>
         </Card>
@@ -479,33 +494,33 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
         <Card className="glass-card flex flex-col justify-between shadow-xl shadow-black/20 animate-fade-in">
           <CardHeader className="pb-2">
             <CardTitle className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-              Joint Angle Telemetry
+              Télémétrie des angles articulaires
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <div className="flex items-center justify-between py-1.5 border-b border-slate-800/50 text-xs">
-                <span className="text-slate-400">L Knee Angle</span>
+                <span className="text-slate-400">Angle genou G</span>
                 <span className={`font-bold ${lKneeColor}`}>{f.knee_angle_left ? `${f.knee_angle_left}°` : "N/A"}</span>
               </div>
               <div className="flex items-center justify-between py-1.5 border-b border-slate-800/50 text-xs">
-                <span className="text-slate-400">R Knee Angle</span>
+                <span className="text-slate-400">Angle genou D</span>
                 <span className={`font-bold ${rKneeColor}`}>{f.knee_angle_right ? `${f.knee_angle_right}°` : "N/A"}</span>
               </div>
               <div className="flex items-center justify-between py-1.5 border-b border-slate-800/50 text-xs">
-                <span className="text-slate-400">L Ankle Angle</span>
+                <span className="text-slate-400">Angle cheville G</span>
                 <span className={`font-bold ${lAnkleColor}`}>{f.ankle_angle_left ? `${f.ankle_angle_left}°` : "N/A"}</span>
               </div>
               <div className="flex items-center justify-between py-1.5 border-b border-slate-800/50 text-xs">
-                <span className="text-slate-400">R Ankle Angle</span>
+                <span className="text-slate-400">Angle cheville D</span>
                 <span className={`font-bold ${rAnkleColor}`}>{f.ankle_angle_right ? `${f.ankle_angle_right}°` : "N/A"}</span>
               </div>
               <div className="flex items-center justify-between py-1.5 border-b border-slate-800/50 text-xs">
-                <span className="text-slate-400">Velocity Rate</span>
+                <span className="text-slate-400">Vitesse de course</span>
                 <span className="font-bold text-slate-200">{f.speed !== undefined ? `${f.speed} m/s` : "N/A"}</span>
               </div>
               <div className="flex items-center justify-between py-1.5 border-b border-slate-800/50 text-xs">
-                <span className="text-slate-400">Imbalance Delta</span>
+                <span className="text-slate-400">Delta de déséquilibre</span>
                 <span className={`font-bold ${shoulderColor}`}>{f.imbalance !== undefined ? `${f.imbalance}` : "N/A"}</span>
               </div>
             </div>
@@ -515,19 +530,19 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
               <div className="flex items-center gap-2 text-xs">
                 <span className={`w-2 h-2 rounded-full ${f.fall_detected ? "bg-red-500 animate-ping" : "bg-emerald-400"}`} />
                 <span className={f.fall_detected ? "text-red-400 font-bold" : "text-slate-400"}>
-                  {f.fall_detected ? "Incident: Fall Detected!" : "Balance Stability: Normal"}
+                  {f.fall_detected ? "Incident : Chute détectée !" : "Stabilité d'équilibre : Normale"}
                 </span>
               </div>
               <div className="flex items-center gap-2 text-xs">
                 <span className={`w-2 h-2 rounded-full ${f.limp_detected ? "bg-amber-500" : "bg-emerald-400"}`} />
                 <span className={f.limp_detected ? "text-amber-400 font-bold" : "text-slate-400"}>
-                  {f.limp_detected ? "Incident: Limping gait detected!" : "Stride Length: Symmetrical"}
+                  {f.limp_detected ? "Incident : Boiterie détectée !" : "Longueur de foulée : Symétrique"}
                 </span>
               </div>
               <div className="flex items-center gap-2 text-xs">
                 <span className={`w-2 h-2 rounded-full ${f.sudden_stop_detected ? "bg-amber-500" : "bg-emerald-400"}`} />
                 <span className={f.sudden_stop_detected ? "text-amber-400 font-bold" : "text-slate-400"}>
-                  {f.sudden_stop_detected ? "Incident: High Decelerate Stop!" : "Velocity deceleration: Normal"}
+                  {f.sudden_stop_detected ? "Incident : Décélération brutale !" : "Décélération : Normale"}
                 </span>
               </div>
             </div>
@@ -539,12 +554,12 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
       <Card className="glass-card shadow-xl shadow-black/20 animate-fade-in">
         <CardHeader className="pb-2">
           <CardTitle className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-            <Clock className="w-3.5 h-3.5 text-sky-400" /> Risk Timeline Feed (Recent Log Snapshots)
+            <Clock className="w-3.5 h-3.5 text-sky-400" /> Flux de la chronologie des risques (Logs récents)
           </CardTitle>
         </CardHeader>
         <CardContent>
           {!player.history || player.history.length === 0 ? (
-            <p className="text-xs text-slate-500 text-center py-4">No data logged yet.</p>
+            <p className="text-xs text-slate-500 text-center py-4">Aucune donnée enregistrée pour le moment.</p>
           ) : (
             <div className="space-y-3 pl-3 border-l border-slate-800/50">
               {player.history.slice(-6).reverse().map((entry, idx) => (
@@ -552,9 +567,9 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
                   <div className="absolute -left-[17px] w-2 h-2 rounded-full border border-slate-950" style={{ backgroundColor: getStatusColor(entry.status) }} />
                   <div className="flex flex-col">
                     <span className="font-bold text-slate-200">
-                      State: <span style={{ color: getStatusColor(entry.status) }}>{entry.status}</span>
+                      État : <span style={{ color: getStatusColor(entry.status) }}>{entry.status}</span>
                     </span>
-                    <span className="text-[10px] text-slate-500">Risk rating: {Math.round(entry.risk_score * 100)}%</span>
+                    <span className="text-[10px] text-slate-500">Évaluation du risque : {Math.round(entry.risk_score * 100)}%</span>
                   </div>
                   <span className="text-[10px] text-slate-500">{entry.timestamp}</span>
                 </div>

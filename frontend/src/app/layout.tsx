@@ -9,7 +9,7 @@ const sora = Sora({
 });
 
 export const metadata: Metadata = {
-  title: "Athlete Shield - Pitch-side Injury Detection",
+  title: "Safety - Pitch-side Injury Detection",
   description: "AI Biomechanics and Joint Stress Alert Portal",
 };
 

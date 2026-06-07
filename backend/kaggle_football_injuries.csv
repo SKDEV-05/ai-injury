@@ -1,5 +1,5 @@
 PlayerName,PreviousInjuries,Surgeries,RepeatedInjuryHistory
-Mohamed Salah,shoulder_instability|hamstring_strain,None,False
+Abdelilah Hafidi,acl_tear|knee_instability|thigh_muscle_strain,acl_surgery|knee_surgery,True
 Lionel Messi,knee_instability|limping|hamstring_tear,knee_surgery,True
 Cristiano Ronaldo,knee_instability|ankle_sprain,knee_surgery,True
 Neymar Jr,ankle_sprain|metatarsal_fracture|acl_tear,ankle_surgery|acl_surgery,True

@@ -33,15 +33,24 @@ os.makedirs("static", exist_ok=True)
 os.makedirs(os.path.join("static", "rapports"), exist_ok=True)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-# Copy salah_injury.jpeg to static on startup for serving via HTTP
+# Copy hafidi assets to static on startup for serving via HTTP
 @app.on_event("startup")
 async def copy_assets_to_static():
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    salah_src = os.path.join(base_dir, "salah_injury.jpeg")
-    salah_dst = os.path.join(base_dir, "static", "salah_injury.jpeg")
-    if os.path.exists(salah_src) and not os.path.exists(salah_dst):
-        shutil.copy2(salah_src, salah_dst)
-        logger.info("Copied salah_injury.jpeg to static/")
+    
+    # 1. Profile image
+    p_src = os.path.join(base_dir, "hafidi_image.webp")
+    p_dst = os.path.join(base_dir, "static", "hafidi_image.webp")
+    if os.path.exists(p_src) and not os.path.exists(p_dst):
+        shutil.copy2(p_src, p_dst)
+        logger.info("Copied hafidi_image.webp to static/")
+        
+    # 2. Injury image
+    i_src = os.path.join(base_dir, "hafidi_injury_image.png")
+    i_dst = os.path.join(base_dir, "static", "hafidi_injury_image.png")
+    if os.path.exists(i_src) and not os.path.exists(i_dst):
+        shutil.copy2(i_src, i_dst)
+        logger.info("Copied hafidi_injury_image.png to static/")
 
 # Pydantic models for request validation
 class FrameFeatures(BaseModel):
@@ -166,10 +175,10 @@ manager = ConnectionManager()
 
 def get_risk_description(features):
     descs = []
-    if features.limp_detected: descs.append("Limp detected")
-    if features.fall_detected: descs.append("Fall detected")
-    if features.sudden_stop_detected: descs.append("Sudden stop detected")
-    return ", ".join(descs) if descs else "Normal movement"
+    if features.limp_detected: descs.append("Asymetrie de la marche / Boiterie")
+    if features.fall_detected: descs.append("Chute detectee")
+    if features.sudden_stop_detected: descs.append("Arret brutal detecte")
+    return ", ".join(descs) if descs else "Mouvement normal"
 
 @app.get("/")
 def read_root():
@@ -372,7 +381,7 @@ async def trigger_event(event: CustomEvent):
             
             # Header banners
             cv2.rectangle(dummy_img, (0, 0), (640, 50), (239, 68, 68), -1)
-            cv2.putText(dummy_img, "ATHLETE SHIELD: LOCK ACTIVE", (15, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            cv2.putText(dummy_img, "SAFETY: LOCK ACTIVE", (15, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
             cv2.putText(dummy_img, "INCIDENT TYPE: SHOULDER TRAUMA", (340, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
             cv2.imwrite(img_path, dummy_img)
         except Exception as e:
@@ -450,13 +459,13 @@ def generate_injury_chart(history, filename):
         plt.figure(figsize=(5, 3))
         plt.style.use('dark_background')
         
-        plt.plot(scores, color='#EF4444', linewidth=2.5, marker='o', markersize=4, label='Injury Risk')
+        plt.plot(scores, color='#EF4444', linewidth=2.5, marker='o', markersize=4, label='Risque de blessure')
         plt.fill_between(range(len(scores)), scores, color='#EF4444', alpha=0.15)
         
-        plt.title('Injury Risk Timeline', fontsize=10, fontweight='bold', color='#F8FAFC', pad=8)
+        plt.title('Chronologie du risque de blessure', fontsize=10, fontweight='bold', color='#F8FAFC', pad=8)
         plt.ylim(0, 1.05)
-        plt.ylabel('Risk Score', fontsize=8, color='#94A3B8')
-        plt.xlabel('Session Timeline (Recent)', fontsize=8, color='#94A3B8')
+        plt.ylabel('Score de risque', fontsize=8, color='#94A3B8')
+        plt.xlabel('Ligne temporelle de la séance', fontsize=8, color='#94A3B8')
         
         ax = plt.gca()
         ax.spines['top'].set_visible(False)
@@ -474,101 +483,368 @@ def generate_injury_chart(history, filename):
         logger.error(f"Error generating chart: {e}")
         return False
 
+def translate_medical_terms(term_str):
+    if not term_str:
+        return "Aucun"
+    terms = {
+        "acl_tear": "Rupture du LCA (ligament croise anterieur)",
+        "knee_instability": "Instabilite articulaire du genou",
+        "thigh_muscle_strain": "Dechirure/Elongation de la cuisse",
+        "hamstring_strain": "Elongation des ischio-jambiers",
+        "knee_surgery": "Chirurgie du genou",
+        "acl_surgery": "Ligamentoplastie du LCA",
+        "shoulder_instability": "Instabilite de l'epaule",
+        "shoulder_dislocation": "Luxation de l'epaule",
+        "shoulder_surgery": "Chirurgie de l'epaule",
+        "ankle_sprain": "Entorse de la cheville",
+        "ankle_surgery": "Chirurgie de la cheville",
+        "None": "Aucun",
+        "None.": "Aucun",
+        "Yes": "Oui",
+        "No": "Non",
+        "False": "Non",
+        "True": "Oui"
+    }
+    translated = term_str
+    for k, v in terms.items():
+        translated = translated.replace(k, v)
+    return translated
+
+def remove_accents(text):
+    if not text:
+        return ""
+    accent_map = {
+        'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
+        'à': 'a', 'â': 'a', 'ä': 'a',
+        'î': 'i', 'ï': 'i',
+        'ô': 'o', 'ö': 'o',
+        'û': 'u', 'ü': 'u',
+        'ç': 'c',
+        'É': 'E', 'È': 'E', 'Ê': 'E', 'Ë': 'E',
+        'À': 'A', 'Â': 'A', 'Ä': 'A',
+        'Î': 'I', 'Ï': 'I',
+        'Ô': 'O', 'Ö': 'O',
+        'Û': 'U', 'Ü': 'U',
+        'Ç': 'C',
+        '°': ' deg',
+        '•': '-'
+    }
+    for accent, plain in accent_map.items():
+        text = text.replace(accent, plain)
+    return text
+
+class PremiumPDF(FPDF):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.set_margins(15, 20, 15)
+        self.alias_nb_pages()
+        
+    def header(self):
+        if self.page_no() > 1:
+            self.set_y(10)
+            self.set_font("Helvetica", style="I", size=8)
+            self.set_text_color(100, 116, 139) # Slate 500
+            self.cell(0, 10, txt=remove_accents("SAFETY -- EVALUATION CLINIQUE & PLAN DE RECUPERATION"), ln=True, align="R")
+            self.set_draw_color(203, 213, 225) # Slate 200
+            self.line(15, 18, 195, 18)
+            self.set_y(22)
+            
+    def footer(self):
+        self.set_y(-15)
+        self.set_font("Helvetica", style="I", size=8)
+        self.set_text_color(100, 116, 139) # Slate 500
+        self.cell(90, 10, txt=remove_accents("CONFIDENTIEL - MEDICAL RAJA CLUB ATHLETIC"), align="L")
+        self.cell(90, 10, txt=f"Page {self.page_no()}/{{nb}}", align="R")
+
 def generate_pdf_rapport(rapport_dict, filename):
-    pdf = FPDF()
+    pdf = PremiumPDF()
     pdf.add_page()
     
-    # Header Banner
-    pdf.set_fill_color(30, 41, 59) # Slate 800
-    pdf.rect(0, 0, 210, 30, 'F')
+    # 1. Premium Header Banner
+    pdf.set_fill_color(15, 23, 42) # Slate 900
+    pdf.rect(0, 0, 210, 35, 'F')
     
-    pdf.set_y(10)
+    # Teal color bar
+    pdf.set_fill_color(13, 148, 136) # Teal 600
+    pdf.rect(0, 35, 210, 3, 'F')
+    
+    # Title
+    pdf.set_y(8)
     pdf.set_text_color(255, 255, 255)
-    pdf.set_font("Helvetica", style="B", size=20)
-    pdf.cell(0, 10, txt="ATHLETE SHIELD MEDICAL RAPPORT", ln=True, align="C")
+    pdf.set_font("Helvetica", style="B", size=18)
+    pdf.cell(0, 10, txt=remove_accents("RAPPORT MEDICAL SAFETY"), ln=True, align="C")
+    
+    # Subtitle
+    pdf.set_font("Helvetica", style="I", size=10)
+    pdf.set_text_color(13, 148, 136) # Teal 600
+    pdf.cell(0, 6, txt=remove_accents("Evaluation Biomecanique de la Pose & Reeducation Sportive"), ln=True, align="C")
     
     pdf.set_text_color(0, 0, 0)
-    pdf.set_y(40)
+    pdf.set_y(44)
     
-    # Player Info Section
-    pdf.set_font("Helvetica", style="B", size=14)
-    pdf.cell(0, 10, txt="Patient Information", ln=True)
-    pdf.set_fill_color(240, 240, 240)
-    pdf.set_font("Helvetica", size=12)
-    pdf.cell(90, 10, txt=safe_str(f" Name: {rapport_dict.get('player_name')}"), border=1, fill=True)
-    pdf.cell(90, 10, txt=safe_str(f" ID: {rapport_dict.get('player_id')}"), border=1, fill=True, ln=True)
+    # 2. Patient / Athlete Profile Card
+    pdf.set_font("Helvetica", style="B", size=12)
+    pdf.set_text_color(15, 23, 42) # Slate 900
+    pdf.cell(0, 8, txt=remove_accents("1. INFORMATIONS GENERALES DE L'ATHLETE"), ln=True)
+    pdf.set_text_color(0, 0, 0)
+    
+    # Draw grey card box for details
+    pdf.set_fill_color(248, 250, 252) # Slate 50
+    pdf.set_draw_color(226, 232, 240) # Slate 200
+    pdf.rect(15, 52, 180, 28, 'DF')
+    
+    pdf.set_y(54)
+    pdf.set_font("Helvetica", style="B", size=9)
+    pdf.set_x(20)
+    pdf.cell(85, 6, txt=remove_accents(f"NOM DE L'ATHLETE :  {rapport_dict.get('player_name')}"))
+    pdf.cell(85, 6, txt=remove_accents(f"IDENTIFIANT UNIQUE :  {rapport_dict.get('player_id')}"), ln=True)
+    
+    pdf.set_x(20)
+    pid = rapport_dict.get('player_id')
+    p_info = PLAYERS_DB.get(pid, {})
+    position = p_info.get("position", "Milieu de terrain")
+    pdf.cell(85, 6, txt=remove_accents(f"POSTE SUR LE TERRAIN :  {position}"))
+    pdf.cell(85, 6, txt=remove_accents(f"SPORT / CLUB DIRECT :  Football / Raja Casablanca"), ln=True)
     
     # Status Banner
-    pdf.ln(5)
+    pdf.set_x(20)
     status = rapport_dict.get('status', 'UNKNOWN')
-    if status in ["CRITICAL", "OUT (INJURED)", "RED"]:
-        pdf.set_text_color(220, 38, 38) # Red
-    elif status in ["HIGH RISK", "WARNING", "YELLOW"]:
-        pdf.set_text_color(217, 119, 6) # Amber
-    else:
-        pdf.set_text_color(5, 150, 105) # Emerald
-        
-    pdf.set_font("Helvetica", style="B", size=16)
-    pdf.cell(0, 10, txt=safe_str(f"DIAGNOSIS STATUS: {status}"), ln=True)
-    pdf.set_text_color(0, 0, 0)
-    pdf.line(10, pdf.get_y(), 200, pdf.get_y())
-    pdf.ln(5)
+    status_label = f"STATUT CLINIQUE :  {status}"
+    pdf.cell(85, 8, txt=remove_accents(status_label))
     
-    # Medical History Section (from Kaggle CSV)
-    pid = rapport_dict.get('player_id')
+    # Draw colored badge next to it
+    status_y = pdf.get_y() + 1.5
+    if status in ["CRITICAL", "OUT (INJURED)", "RED"]:
+        pdf.set_fill_color(239, 68, 68) # Red 500
+        pdf.set_text_color(255, 255, 255)
+        pdf.rect(135, status_y, 45, 5, 'F')
+        pdf.set_y(status_y - 1.5)
+        pdf.set_x(135)
+        pdf.set_font("Helvetica", style="B", size=8)
+        pdf.cell(45, 8, txt=remove_accents("URGENCE MEDICALE"), align="C", ln=True)
+    elif status in ["HIGH RISK", "WARNING", "YELLOW"]:
+        pdf.set_fill_color(245, 158, 11) # Orange 500
+        pdf.set_text_color(255, 255, 255)
+        pdf.rect(135, status_y, 45, 5, 'F')
+        pdf.set_y(status_y - 1.5)
+        pdf.set_x(135)
+        pdf.set_font("Helvetica", style="B", size=8)
+        pdf.cell(45, 8, txt=remove_accents("VIGILANCE ACCRUE"), align="C", ln=True)
+    else:
+        pdf.set_fill_color(16, 185, 129) # Emerald 500
+        pdf.set_text_color(255, 255, 255)
+        pdf.rect(135, status_y, 45, 5, 'F')
+        pdf.set_y(status_y - 1.5)
+        pdf.set_x(135)
+        pdf.set_font("Helvetica", style="B", size=8)
+        pdf.cell(45, 8, txt=remove_accents("APTE AU JEU"), align="C", ln=True)
+        
+    pdf.set_text_color(0, 0, 0)
+    pdf.set_y(84)
+    
+    # 3. Medical History Section (Kaggle Dataset)
     history_data = KAGGLE_HISTORY.get(pid, {})
     if history_data:
-        pdf.set_font("Helvetica", style="B", size=14)
-        pdf.cell(0, 10, txt="Kaggle Football Injuries History Database Match", ln=True)
-        pdf.set_font("Helvetica", size=11)
-        prev_injuries = ", ".join(history_data.get("previous_injuries", [])) or "None"
-        surgeries = ", ".join(history_data.get("surgeries", [])) or "None"
-        repeated = "Yes" if str(history_data.get("repeated_injury_history", "False")).lower() == "true" else "No"
+        pdf.set_font("Helvetica", style="B", size=12)
+        pdf.set_text_color(15, 23, 42) # Slate 900
+        pdf.cell(0, 8, txt=remove_accents("2. HISTORIQUE DES BLESSURES DE L'ATHLETE (Base Kaggle)"), ln=True)
+        pdf.set_text_color(0, 0, 0)
         
-        pdf.multi_cell(0, 7, txt=safe_str(f"Previous Injuries: {prev_injuries}\nPast Surgeries: {surgeries}\nRepeated Injury Risk Profile: {repeated}"))
-        pdf.ln(5)
-        pdf.line(10, pdf.get_y(), 200, pdf.get_y())
-        pdf.ln(5)
+        pdf.set_fill_color(248, 250, 252) # Slate 50
+        pdf.rect(15, 92, 180, 22, 'DF')
         
-    # Analysis Details
-    pdf.set_font("Helvetica", style="B", size=14)
-    pdf.cell(0, 10, txt="Clinical Analysis", ln=True)
-    pdf.set_font("Helvetica", size=11)
+        pdf.set_y(94)
+        pdf.set_font("Helvetica", size=9)
+        prev_injuries = ", ".join(history_data.get("previous_injuries", [])) or "Aucune"
+        surgeries = ", ".join(history_data.get("surgeries", [])) or "Aucune"
+        repeated = "Oui" if str(history_data.get("repeated_injury_history", "False")).lower() == "true" else "Non"
+        
+        pdf.set_x(20)
+        pdf.set_font("Helvetica", style="B", size=8.5)
+        pdf.cell(45, 5, txt=remove_accents("Blessures Anterieures :"))
+        pdf.set_font("Helvetica", size=8.5)
+        pdf.cell(0, 5, txt=remove_accents(translate_medical_terms(prev_injuries)), ln=True)
+        
+        pdf.set_x(20)
+        pdf.set_font("Helvetica", style="B", size=8.5)
+        pdf.cell(45, 5, txt=remove_accents("Chirurgies Passees :"))
+        pdf.set_font("Helvetica", size=8.5)
+        pdf.cell(0, 5, txt=remove_accents(translate_medical_terms(surgeries)), ln=True)
+        
+        pdf.set_x(20)
+        pdf.set_font("Helvetica", style="B", size=8.5)
+        pdf.cell(45, 5, txt=remove_accents("Risque de Recidive Eleve :"))
+        pdf.set_font("Helvetica", size=8.5)
+        pdf.cell(0, 5, txt=remove_accents(translate_medical_terms(repeated)), ln=True)
+        
+        pdf.set_y(118)
+    else:
+        pdf.set_y(84)
+        
+    # 4. Clinical Biomechanical Pose Analysis
+    pdf.set_font("Helvetica", style="B", size=12)
+    pdf.set_text_color(15, 23, 42) # Slate 900
+    pdf.cell(0, 8, txt=remove_accents("3. ANALYSE BIOMECANIQUE DES MOUVEMENTS (IA)"), ln=True)
+    pdf.set_text_color(0, 0, 0)
     
+    pdf.set_font("Helvetica", size=9)
     description = rapport_dict.get('description', '')
     if "Kaggle Football Injuries History:" in description:
         description = description.split("Kaggle Football Injuries History:")[0].strip()
-        
-    pdf.multi_cell(0, 7, txt=safe_str(description))
     
-    pdf.ln(5)
-    pdf.line(10, pdf.get_y(), 200, pdf.get_y())
-    pdf.ln(5)
+    pdf.set_fill_color(255, 255, 255)
+    pdf.set_x(15)
+    pdf.multi_cell(180, 5, txt=remove_accents(description), border=1)
     
-    # Treatment Plan
-    pdf.set_font("Helvetica", style="B", size=14)
-    pdf.cell(0, 10, txt="Rehabilitation & Treatment Plan", ln=True)
-    pdf.set_font("Helvetica", size=11)
+    # 5. Program Page
+    pdf.add_page()
+    pdf.set_y(24)
+    
+    pdf.set_font("Helvetica", style="B", size=12)
+    pdf.set_text_color(15, 23, 42) # Slate 900
+    pdf.cell(0, 8, txt=remove_accents("4. PROGRAMME DE REHABILITATION MENSUEL CLINIQUE"), ln=True)
+    pdf.set_text_color(0, 0, 0)
+    
+    # Table layout for recovery program
+    # Header of table
+    pdf.set_fill_color(30, 41, 59) # Slate 800
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", style="B", size=9)
+    pdf.cell(20, 7, txt=remove_accents("Periode"), border=1, fill=True, align="C")
+    pdf.cell(90, 7, txt=remove_accents("Objectifs & Activites de Reeducation"), border=1, fill=True, align="C")
+    pdf.cell(70, 7, txt=remove_accents("Recommandations Nutritionnelles"), border=1, fill=True, align="C", ln=True)
+    
+    pdf.set_text_color(0, 0, 0)
     
     treatment = rapport_dict.get('treatment_plan', '')
-    pdf.multi_cell(0, 7, txt=safe_str(treatment))
+    is_acl_rehab = "6-9" in treatment or "6-9 MOIS" in treatment or status in ["CRITICAL", "OUT (INJURED)", "RED"]
     
-    # Visualizations Section (Side-by-side Salah Injury frame & Risk Chart)
-    current_y = pdf.get_y()
-    if current_y + 70 > 260:
-        pdf.add_page()
-        pdf.set_y(20)
-        current_y = 20
+    if is_acl_rehab:
+        phases = [
+            ("Mois 1", 
+             "Controle de l'oedeme (cryo), flexion passive <90 deg, preservation du quad. Renforcement haut du corps.", 
+             "Proteines (2g/kg), Collagene (10g/j), Vitamine C & Omega-3 pour reduire l'inflammation."),
+            ("Mois 2", 
+             "Marche normale sans bequilles, flexion du genou a 120 deg, squats legers guides sur presse horizontale.", 
+             "Calcium (1000mg/j), Vitamine D (2000 UI/j) et apport calorique controle pour eviter la prise de poids."),
+            ("Mois 3", 
+             "Flexion complete, proprioception active, presse legere. Debut natation (bras seuls, pas de brasse).", 
+             "Hydratation elevee (>3L/j), antioxydants (baies, epinards) pour limiter le stress oxydatif articulaire."),
+            ("Mois 4-5", 
+             "Course rectiligne progressive sur pelouse. Footing continu leger, squats complets et presse a cuisses.", 
+             "Augmentation progressive des glucides complexes (avoine, riz complet) pour soutenir l'effort cardiovasculaire."),
+            ("Mois 6-7", 
+             "Entrainement d'agilite avec changements de direction et pivots legers. Echelle de rythme, passes au sol (Raja).", 
+             "Creatine (3-5g/j) pour la puissance explosive musculaire. Poursuite du collagene avant l'effort."),
+            ("Mois 8-9", 
+             "Integration aux entrainements collectifs avec contacts, pivots rapides, tests physiques de match reels.", 
+             "Repas riche en glucides complexes pre-effort. Hydratation avec electrolytes (magnesium, sodium).")
+        ]
+    else:
+        phases = [
+            ("Semaine 1", 
+             "Immobilisation de l'epaule (echarpe), glacage frequent (3x/j), mobilite passive poignet/doigts.", 
+             "Aliments anti-inflammatoires (poissons gras, avoine, curcuma). Hydratation constante."),
+            ("Semaine 2", 
+             "Exercices pendulaires de Codman, mobilite passive assistee sous 90 deg. Velo elliptique sans impact.", 
+             "Apports en proteines de lactoserum (whey) et antioxydants pour la preservation musculaire."),
+            ("Sem. 3-4", 
+             "Amplitude active complete, renforcement avec elastiques legers. Travail technique ballon au pied.", 
+             "Apports stables en magnesium, zinc et collagene pour renforcer les tendons et la coiffe.")
+        ]
         
-    pdf.set_y(current_y + 5)
-    pdf.set_font("Helvetica", style="B", size=14)
-    pdf.cell(0, 10, txt="Visual Pose Analysis & Risk Timeline", ln=True)
+    for period, goals, diet in phases:
+        start_y = pdf.get_y()
+        
+        pdf.set_y(start_y)
+        pdf.set_x(15)
+        pdf.set_font("Helvetica", style="B", size=8)
+        pdf.multi_cell(20, 5, txt=remove_accents(period), border=0, align="C")
+        y_col1 = pdf.get_y()
+        
+        pdf.set_y(start_y)
+        pdf.set_x(35)
+        pdf.set_font("Helvetica", size=7.5)
+        pdf.multi_cell(90, 4, txt=remove_accents(goals), border=0, align="L")
+        y_col2 = pdf.get_y()
+        
+        pdf.set_y(start_y)
+        pdf.set_x(125)
+        pdf.set_font("Helvetica", size=7.5)
+        pdf.multi_cell(70, 4, txt=remove_accents(diet), border=0, align="L")
+        y_col3 = pdf.get_y()
+        
+        max_y = max(y_col1, y_col2, y_col3)
+        row_height = max_y - start_y
+        
+        pdf.rect(15, start_y, 20, row_height)
+        pdf.rect(35, start_y, 90, row_height)
+        pdf.rect(125, start_y, 70, row_height)
+        
+        pdf.set_y(max_y)
+        
+    pdf.ln(5)
+    
+    # 5. Nutrition Guide Panel
+    pdf.set_font("Helvetica", style="B", size=12)
+    pdf.set_text_color(15, 23, 42) # Slate 900
+    pdf.cell(0, 8, txt=remove_accents("5. DIRECTIVES DE NUTRITION ET COMPLEMENTATION CIBLEE"), ln=True)
+    pdf.set_text_color(0, 0, 0)
+    
+    pdf.set_fill_color(240, 253, 250) # Light Teal 50
+    pdf.set_draw_color(13, 148, 136) # Teal 600
+    pdf.rect(15, pdf.get_y(), 180, 32, 'DF')
+    
+    nutrition_y = pdf.get_y() + 2
+    pdf.set_y(nutrition_y)
+    pdf.set_font("Helvetica", style="B", size=8)
+    pdf.set_text_color(13, 148, 136) # Teal
+    pdf.set_x(20)
+    pdf.cell(0, 5, txt=remove_accents("RECOMMANDATIONS DIETETIQUES CLES POUR ACCELERER LA REGENERATION TISSULAIRE :"), ln=True)
+    pdf.set_text_color(0, 0, 0)
+    pdf.set_font("Helvetica", size=7.5)
+    pdf.set_x(20)
+    pdf.cell(0, 4, txt=remove_accents("- ENERGIE ET CALORIES : Controle de l'apport en adequation avec la depense pour eviter le surpoids sur l'articulation."), ln=True)
+    pdf.set_x(20)
+    pdf.cell(0, 4, txt=remove_accents("- MACRONUTRIMENTS : 2g/kg de proteines de haute valeur biologique (whey, oeufs, dinde) repartis sur la journee."), ln=True)
+    pdf.set_x(20)
+    pdf.cell(0, 4, txt=remove_accents("- COLLAGENE ACTIF : 10g de peptides de collagene hydrolyse avec 500mg de Vitamine C pris 1h avant la reeducation."), ln=True)
+    pdf.set_x(20)
+    pdf.cell(0, 4, txt=remove_accents("- APPORTS DE SOUTIEN : Omega-3 (EPA/DHA 2g/j), Calcium (1000mg) et Vitamine D3 (2000 UI/j) pour stimuler la greffe osseuse."), ln=True)
+    
+    pdf.ln(6)
+    
+    # 6. Specific Sport Details Section (Football - Raja Casablanca)
+    pdf.set_y(pdf.get_y() + 4)
+    pdf.set_font("Helvetica", style="B", size=12)
+    pdf.set_text_color(15, 23, 42) # Slate 900
+    pdf.cell(0, 8, txt=remove_accents("6. PHASES DE TRANSITION DU FOOTBALL (RAJA CASABLANCA)"), ln=True)
+    pdf.set_text_color(0, 0, 0)
+    
+    pdf.set_font("Helvetica", size=8)
+    pdf.set_x(15)
+    sport_desc = (
+        "Reintegration progressive sur les terrains d'entrainement de l'equipe du Raja Casablanca. "
+        "Les exercices specifiques au football comprennent : travail d'echelle d'agilite, manipulation du ballon a "
+        "l'arret puis en footing rectiligne (Mois 4-5). Puis pivots legers et changements d'appuis (Mois 6-7). "
+        "Enfin, integration des sauts, passes a longue distance, acceleration et contacts lors de duels en match (Mois 8-9) "
+        "sous condition d'une asymetrie musculaire quad / ischio inferieure a 10% lors des tests de force."
+    )
+    pdf.multi_cell(180, 4, txt=remove_accents(sport_desc))
+    
+    # 7. Images page
+    pdf.add_page()
+    pdf.set_y(24)
+    
+    pdf.set_font("Helvetica", style="B", size=12)
+    pdf.set_text_color(15, 23, 42) # Slate 900
+    pdf.cell(0, 8, txt=remove_accents("7. IMAGES ET GRAPHIQUE CLINIQUE TEMPOREL DE L'INCIDENT"), ln=True)
+    pdf.set_text_color(0, 0, 0)
     pdf.ln(2)
     
     current_y = pdf.get_y()
-    
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    salah_img_path = os.path.join(base_dir, "salah_injury.jpeg")
+    hafidi_img_path = os.path.join(base_dir, "hafidi_injury_image.png")
     
     player_history = []
     if pid in PLAYERS_DB:
@@ -577,44 +853,69 @@ def generate_pdf_rapport(rapport_dict, filename):
     chart_filename = f"static/rapports/chart_{pid}_{datetime.now().strftime('%Y%m%d%H%M%S')}.png"
     chart_success = generate_injury_chart(player_history, chart_filename)
     
-    # Embed Salah Injury Image
-    if os.path.exists(salah_img_path):
-        pdf.image(salah_img_path, x=10, y=current_y, w=90, h=60)
-        pdf.set_y(current_y + 62)
-        pdf.set_x(10)
-        pdf.set_font("Helvetica", style="I", size=8)
-        pdf.cell(90, 5, txt="Biomechanical Freeze-Frame (Shoulder Guarding/Tilt)", align="C")
+    if os.path.exists(hafidi_img_path):
+        pdf.image(hafidi_img_path, x=15, y=current_y, w=85, h=55)
+        pdf.rect(15, current_y, 85, 55)
+        pdf.set_y(current_y + 57)
+        pdf.set_x(15)
+        pdf.set_font("Helvetica", style="I", size=7.5)
+        pdf.cell(85, 5, txt=remove_accents("Image 1 : Anomalie de flexion et instabilite articulaire du genou"), align="C")
     else:
-        pdf.rect(10, current_y, 90, 60)
+        pdf.rect(15, current_y, 85, 55)
         pdf.set_y(current_y + 25)
-        pdf.set_x(10)
-        pdf.set_font("Helvetica", style="I", size=10)
-        pdf.cell(90, 10, txt="[Salah Injury Image Not Found]", align="C")
+        pdf.set_x(15)
+        pdf.set_font("Helvetica", style="I", size=8.5)
+        pdf.cell(85, 10, txt=remove_accents("[Image de flexion du genou indisponible]"), align="C")
         
-    # Embed Timeline Chart
     if chart_success and os.path.exists(chart_filename):
-        pdf.image(chart_filename, x=110, y=current_y, w=90, h=60)
-        pdf.set_y(current_y + 62)
+        pdf.image(chart_filename, x=110, y=current_y, w=85, h=55)
+        pdf.rect(110, current_y, 85, 55)
+        pdf.set_y(current_y + 57)
         pdf.set_x(110)
-        pdf.set_font("Helvetica", style="I", size=8)
-        pdf.cell(90, 5, txt="Athlete Injury Risk Score Timeline Chart", align="C")
+        pdf.set_font("Helvetica", style="I", size=7.5)
+        pdf.cell(85, 5, txt=remove_accents("Graphique 2 : Chronologie de la charge et du score de risque"), align="C")
     else:
-        pdf.rect(110, current_y, 90, 60)
+        pdf.rect(110, current_y, 85, 55)
         pdf.set_y(current_y + 25)
         pdf.set_x(110)
-        pdf.set_font("Helvetica", style="I", size=10)
-        pdf.cell(90, 10, txt="[Timeline Chart Not Generated]", align="C")
+        pdf.set_font("Helvetica", style="I", size=8.5)
+        pdf.cell(85, 10, txt=remove_accents("[Courbe temporelle de risque non disponible]"), align="C")
         
-    # Footer
-    pdf.set_y(265)
-    pdf.set_font("Helvetica", style="I", size=10)
-    pdf.set_text_color(100, 100, 100)
-    pdf.cell(0, 10, txt=safe_str(f"Generated by Athlete Shield AI Server | Timestamp: {rapport_dict.get('timestamp')}"), align="C")
+    # Signature Section
+    pdf.set_y(current_y + 68)
+    pdf.set_font("Helvetica", style="B", size=12)
+    pdf.set_text_color(15, 23, 42) # Slate 900
+    pdf.cell(0, 8, txt=remove_accents("8. COMMENTAIRES CLINIQUE ET VALIDATION MEDICALE"), ln=True)
+    pdf.set_text_color(0, 0, 0)
+    
+    doctor_name = rapport_dict.get('doctor_name', 'AI System')
+    comments = rapport_dict.get('comments', 'Aucun commentaire medical additionnel.')
+    timestamp = rapport_dict.get('timestamp', '')
+    
+    pdf.set_font("Helvetica", size=9)
+    pdf.cell(0, 5, txt=remove_accents("Remarques du medecin traitant du Raja Casablanca :"), ln=True)
+    pdf.set_fill_color(255, 255, 255)
+    pdf.set_x(15)
+    pdf.multi_cell(180, 5, txt=remove_accents(comments), border=1)
+    
+    pdf.ln(5)
+    
+    pdf.set_x(15)
+    pdf.set_font("Helvetica", style="B", size=9)
+    pdf.cell(90, 5, txt=remove_accents(f"Nom du medecin traitant : {doctor_name}"))
+    pdf.cell(90, 5, txt=remove_accents("Signature et cachet du club :"), ln=True)
+    
+    sig_y = pdf.get_y() + 8
+    pdf.line(110, sig_y, 180, sig_y)
+    
+    pdf.set_y(sig_y + 2)
+    pdf.set_x(110)
+    pdf.set_font("Helvetica", style="I", size=7.5)
+    pdf.cell(90, 5, txt=remove_accents(f"Fait le {datetime.now().strftime('%d/%m/%Y')} a {timestamp}"))
     
     os.makedirs(os.path.dirname(filename), exist_ok=True)
     pdf.output(filename)
     
-    # Clean up temporary chart file
     if chart_success and os.path.exists(chart_filename):
         try:
             os.remove(chart_filename)
@@ -736,65 +1037,94 @@ async def stop_analysis():
             risk = p.get("risk_score", 0.0)
             
             # Calculate Rehab Plan and Estimated Return
-            estimated_return = "Immediate"
-            rehab_plan = "No rehabilitation required. Player is fit."
+            estimated_return = "Immediat"
+            rehab_plan = "Aucune reeducation requise. Le joueur est apte."
+            recommendation = "Aucune action requise."
             if status == "CRITICAL" or status == "OUT (INJURED)" or status == "RED":
-                recommendation = "Remove player immediately."
-                estimated_return = "2 weeks"
-                rehab_plan = "Week 1: Rest, ice, and shoulder immobilization. Week 2: Physical therapy, gentle range of motion exercises, and light training."
+                recommendation = "Retirer le joueur immediatement."
+                # Check for knee joint injury vs shoulder
+                features = p.get("features", {})
+                if features.get("unstable_knee_detected") or features.get("limp_detected"):
+                    estimated_return = "6-9 mois"
+                    rehab_plan = (
+                        "PLAN DE REEDUCATION (6-9 MOIS) - FOOTBALL (RAJA) :\n"
+                        "- Mois 1 : Controle de l'oedeme, flexion passive (<90 deg), renforcement du haut du corps. Nutrition : Proteines 2g/kg, collagene (10g/j), Vitamine C & Omega-3 (anti-inflammatoire).\n"
+                        "- Mois 2 : Flexion a 120 deg, marche normale sans bequilles, squats legers guides. Nutrition : Calcium (1000mg/j), Vitamine D (2000 UI/j), apport calorique controle.\n"
+                        "- Mois 3 : Flexion complete, proprioception active sur presse legere. Sport : Natation (bras uniquement, pas de brasse). Nutrition : Hydratation elevee (>3L/j), antioxydants (baies, epinards).\n"
+                        "- Mois 4-5 : Course rectiligne progressive sur tapis/pelouse. Sport : Footing continu leger et presse a cuisses. Nutrition : Augmentation des glucides complexes (riz, avoine) pour l'effort.\n"
+                        "- Mois 6-7 : Entrainement d'agilite avec changements de direction lineaires et pivots legers. Sport : Echelle de rythme, passes au sol sur le terrain du Raja. Nutrition : Creatine (3-5g/j).\n"
+                        "- Mois 8-9 : Integration progressive aux entrainements collectifs et tests physiques de match. Sport : Duels avec contact et match d'entrainement. Nutrition : Repas riche en glucides pre-effort."
+                    )
+                else:
+                    estimated_return = "2-4 semaines"
+                    rehab_plan = (
+                        "PLAN DE REEDUCATION DE L'EPAULE (2-4 SEMAINES) :\n"
+                        "- Semaine 1 : Echarpe d'immobilisation de l'epaule, glacage (3x/j), mobilite passive poignet/doigts. Nutrition : Aliments anti-inflammatoires (poissons gras, avoine, baies).\n"
+                        "- Semaine 2 : Exercices pendulaires (Codman), mobilite passive assistee (<90 deg). Nutrition : Whey proteine, antioxydants. Activite : Velo elliptique sans impact.\n"
+                        "- Semaines 3-4 : Amplitude active complete, renforcement progressif avec elastiques legers. Nutrition : Magnesium, hydratation reguliere. Activite : Passes au pied, gainage dynamique."
+                    )
             elif status == "HIGH RISK":
-                recommendation = "Monitor player closely."
-                estimated_return = "4-6 weeks"
-                rehab_plan = "Week 1: Ice & Rest. Week 2-3: Physiotherapy. Week 4: Light individual training."
+                recommendation = "Surveiller le joueur de pres."
+                estimated_return = "4-6 semaines"
+                rehab_plan = (
+                    "PLAN DE REEDUCATION PREVENTIF (4-6 SEMAINES) :\n"
+                    "- Semaine 1 : Glace & Repos. Nutrition : Omega-3, curcuma. Activite : Renforcement isometrique leger.\n"
+                    "- Semaines 2-3 : Physiotherapie et mobilite active. Nutrition : Apports proteiques stables.\n"
+                    "- Semaine 4 : Entrainement individuel leger sur le terrain. Nutrition : Glucides complexes."
+                )
             elif status == "WARNING" or status == "YELLOW":
-                recommendation = "Monitor player closely."
-                estimated_return = "1-2 weeks"
-                rehab_plan = "Days 1-3: Compression & Rest. Days 4-7: Mobility assessment."
+                recommendation = "Surveiller le joueur de pres."
+                estimated_return = "1-2 semaines"
+                rehab_plan = (
+                    "PLAN DE VIGILANCE ACTIVE (1-2 SEMAINES) :\n"
+                    "- Jours 1-3 : Compression & Repos. Nutrition : Hydratation riche en electrolytes (magnesium, potassium).\n"
+                    "- Jours 4-7 : Evaluation clinique de la mobilite. Activite : Travail d'activation articulaire."
+                )
 
             medical_matches = p.get("medical_matches", [])
             medical_match_str = ", ".join(medical_matches) if medical_matches else "None"
             
             features = p.get("features", {})
             abnormalities = []
-            if features.get("limp_detected"): abnormalities.append("Limping")
-            if features.get("sudden_stop_detected"): abnormalities.append("Sudden stop")
-            if features.get("fall_detected"): abnormalities.append("Fall")
-            if features.get("unstable_knee_detected"): abnormalities.append("Knee instability")
-            if features.get("shoulder_tilt_detected") or features.get("shoulder_guarding_detected"): abnormalities.append("Shoulder guarding/tilt")
+            if features.get("limp_detected"): abnormalities.append("Boiterie / Asymetrie de la marche")
+            if features.get("sudden_stop_detected"): abnormalities.append("Arret brutal / Deceleration excessive")
+            if features.get("fall_detected"): abnormalities.append("Chute")
+            if features.get("unstable_knee_detected"): abnormalities.append("Instabilite articulaire du genou")
+            if features.get("shoulder_tilt_detected") or features.get("shoulder_guarding_detected"): abnormalities.append("Traumatisme de l'epaule / Protection")
             
-            event_type = ", ".join(abnormalities) if abnormalities else "Normal movement"
+            event_type = ", ".join(abnormalities) if abnormalities else "Mouvement normal"
             
             # Lookup Kaggle database
             history_data = KAGGLE_HISTORY.get(pid, {})
-            kaggle_prev_injuries = ", ".join(history_data.get("previous_injuries", [])) or "None"
-            kaggle_surgeries = ", ".join(history_data.get("surgeries", [])) or "None"
-            kaggle_repeated = "Yes" if str(history_data.get("repeated_injury_history", "False")).lower() == "true" else "No"
+            kaggle_prev_injuries = ", ".join(history_data.get("previous_injuries", [])) or "Aucun"
+            kaggle_surgeries = ", ".join(history_data.get("surgeries", [])) or "Aucun"
+            kaggle_repeated = "Oui" if str(history_data.get("repeated_injury_history", "False")).lower() == "true" else "Non"
 
-            report_text = f"""Player Information:
-- Name: {p.get('name')}
-- Position: {p.get('position')}
+            report_text = f"""Informations du Joueur :
+- Nom : {p.get('name')}
+- Poste : {p.get('position')}
 
-Detected Event:
-- Injury type: {event_type}
+Evenement Detecte :
+- Type d'anomalie : {event_type}
 
-Analysis:
-- Risk score: {risk}
+Analyse de l'IA :
+- Score de risque : {risk}
 
-Kaggle Football Injuries History:
-- Previous Injuries: {kaggle_prev_injuries}
-- Past Surgeries: {kaggle_surgeries}
-- Repeated Injury Risk Profile: {kaggle_repeated}
+Historique des Blessures Kaggle :
+- Blessures precedentes : {translate_medical_terms(kaggle_prev_injuries)}
+- Chirurgies passees : {translate_medical_terms(kaggle_surgeries)}
+- Profil de blessures repetitives : {translate_medical_terms(kaggle_repeated)}
 
-Medical History Match:
-- {medical_match_str}
+Correspondance de l'Historique Medical :
+- {translate_medical_terms(medical_match_str)}
 
-Final Decision:
+Decision Clinique :
 - {status}
 
-Recommendation:
+Recommandation :
 - {recommendation}
 
-Estimated Return To Play:
+Retour Estime au Jeu :
 - {estimated_return}"""
 
             rapport = MedicalRapport(
@@ -804,10 +1134,10 @@ Estimated Return To Play:
                 status=status,
                 description=report_text,
                 treatment_plan=rehab_plan,
-                comments=f"Auto-generated post-analysis report.",
-                timestamp=datetime.datetime.now().strftime("%H:%M:%S")
+                comments=f"Rapport d'analyse automatique genere.",
+                timestamp=datetime.now().strftime("%H:%M:%S")
             )
-            timestamp_str = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+            timestamp_str = datetime.now().strftime("%Y%m%d%H%M%S")
             pdf_filename = f"static/rapports/Rapport_{pid}_{timestamp_str}.pdf"
             generate_pdf_rapport(rapport.dict(), pdf_filename)
             pdf_url = pdf_filename
@@ -824,7 +1154,7 @@ Estimated Return To Play:
                     "doctor_name": rapport.doctor_name,
                     "rapport": rapport.dict(),
                     "pdf_url": pdf_url,
-                    "message": f"Auto-Rapport Generated by AI System for {rapport.player_name} ({rapport.status})"
+                    "message": f"Rapport automatique genere par l'IA pour {rapport.player_name} ({rapport.status})"
                 })
             except Exception as e:
                 logger.error(f"Error broadcasting rapport: {e}")
@@ -862,12 +1192,12 @@ async def sign_rapport(rapport: MedicalRapport, request: Request):
         kaggle_surgeries = ", ".join(history_data.get("surgeries", [])) or "None"
         kaggle_repeated = "Yes" if str(history_data.get("repeated_injury_history", "False")).lower() == "true" else "No"
         
-        kaggle_block = f"\n\nKaggle Football Injuries History:\n- Previous Injuries: {kaggle_prev_injuries}\n- Past Surgeries: {kaggle_surgeries}\n- Repeated Injury Risk Profile: {kaggle_repeated}"
-        if "Kaggle Football Injuries History" not in rapport.description:
+        kaggle_block = f"\n\nHistorique medical Kaggle :\n- Blessures anterieures : {translate_medical_terms(kaggle_prev_injuries)}\n- Chirurgies passees : {translate_medical_terms(kaggle_surgeries)}\n- Risque de recidive : {translate_medical_terms(kaggle_repeated)}"
+        if "Historique medical Kaggle" not in rapport.description:
             rapport.description += kaggle_block
 
     # Generate PDF
-    timestamp_str = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    timestamp_str = datetime.now().strftime("%Y%m%d%H%M%S")
     pdf_filename = f"static/rapports/Rapport_{rapport.player_id}_{timestamp_str}.pdf"
     generate_pdf_rapport(rapport.dict(), pdf_filename)
     pdf_url = pdf_filename
@@ -883,9 +1213,9 @@ async def sign_rapport(rapport: MedicalRapport, request: Request):
         "doctor_name": rapport.doctor_name,
         "rapport": rapport.dict(),
         "pdf_url": pdf_url,
-        "message": f"Clinical Rapport Signed by Dr. {rapport.doctor_name} for {rapport.player_name} ({rapport.status})"
+        "message": f"Rapport clinique signe par le Dr. {rapport.doctor_name} pour {rapport.player_name} ({rapport.status})"
     })
-    return {"status": "success", "message": "Rapport signed successfully"}
+    return {"status": "success", "message": "Rapport signe avec succes"}
 
 @app.get("/rapports")
 def get_rapports():
@@ -929,16 +1259,16 @@ async def websocket_endpoint(websocket: WebSocket):
 def get_risk_description(features: FrameFeatures) -> str:
     triggers = []
     if features.fall_detected:
-        triggers.append("Player Fall Detected")
+        triggers.append("Chute du joueur detectee")
     if features.limp_detected:
-        triggers.append("Limping gait pattern")
+        triggers.append("Boiterie / Asymetrie de la marche")
     if features.sudden_stop_detected:
-        triggers.append("High-deceleration impact")
+        triggers.append("Impact de forte deceleration / Arret brutal")
     if features.unstable_knee_detected:
-        triggers.append("Knee angle collapse")
+        triggers.append("Affaissement de l'angle du genou")
     if getattr(features, "shoulder_tilt_detected", False) or getattr(features, "shoulder_guarding_detected", False):
-        triggers.append("Shoulder trauma / pain guarding")
+        triggers.append("Traumatisme de l'epaule / Position de protection")
     
     if not triggers:
-        return "Elevated injury risk metrics detected."
+        return "Indicateurs de risque de blessure eleves detectes."
     return ", ".join(triggers)

@@ -177,8 +177,7 @@ def calculate_angle(a, b, c):
 def check_torso_color(frame, landmarks, width, height, player_id):
     """
     Checks if the torso area (shoulders to hips) matches the target jersey color.
-    mohamed_salah -> Red jersey
-    neymar_jr -> Yellow jersey
+    abdelilah_hafidi -> Green jersey (Raja Casablanca)
     """
     if not landmarks or len(landmarks) <= 24:
         return True # Fallback if landmarks not populated
@@ -220,16 +219,11 @@ def check_torso_color(frame, landmarks, width, height, player_id):
         
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
     
-    if player_id == "mohamed_salah":
-        # Red jersey range in HSV (Red hue wraps around 0 and 180)
-        lower_red1 = np.array([0, 50, 40])
-        upper_red1 = np.array([10, 255, 255])
-        lower_red2 = np.array([170, 50, 40])
-        upper_red2 = np.array([180, 255, 255])
-        
-        mask1 = cv2.inRange(hsv, lower_red1, upper_red1)
-        mask2 = cv2.inRange(hsv, lower_red2, upper_red2)
-        mask = mask1 | mask2
+    if player_id == "abdelilah_hafidi":
+        # Green jersey range in HSV (Raja Casablanca)
+        lower_green = np.array([35, 50, 40])
+        upper_green = np.array([85, 255, 255])
+        mask = cv2.inRange(hsv, lower_green, upper_green)
     elif player_id == "neymar_jr":
         # Yellow jersey range in HSV
         lower_yellow = np.array([15, 50, 40])
@@ -306,9 +300,9 @@ def draw_skeleton(frame, landmarks, width, height, player_name, player_number, h
     draw_tactical_multiplayer_overlay(frame, landmarks, width, height, player_name, player_number)
     
     cv2.rectangle(frame, (0, 0), (width, 65), (15, 23, 239) if is_locked else (15, 185, 16), -1)
-    status_text = "ATHLETE SHIELD: OUT (INJURED) - LOCK ACTIVE" if is_locked else "ATHLETE SHIELD: LIVE MONITORING"
+    status_text = "SAFETY: BLESSE - LOCK ACTIF" if is_locked else "SAFETY: SURVEILLANCE EN DIRECT"
     cv2.putText(frame, status_text, (15, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
-    sub_text = "Shoulder Trauma / Pain Guarding Detected. Video stream locked." if is_locked else "Biomechanical metrics normal."
+    sub_text = "Traumatisme de l'epaule detecte. Flux video verrouille." if is_locked else "Metriques biomecaniques normales."
     cv2.putText(frame, sub_text, (15, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 200), 1)
 
 class InjuryRiskEngine:
@@ -466,10 +460,11 @@ class InjuryRiskEngine:
                 fall_detected = True
 
         # 4. Unstable Knee Angle (+0.2)
-        # Extreme bend (less than 100 degrees) during fast movement
+        # Extreme bend (less than 105 degrees) under dynamic stress or extreme collapse
         unstable_knee_detected = False
-        if (knee_angle_l < 105.0 or knee_angle_r < 105.0) and speed > 0.4:
-            unstable_knee_detected = True
+        if (knee_angle_l < 105.0 or knee_angle_r < 105.0):
+            if speed > 0.1 or imbalance > 0.15 or knee_angle_l < 80.0 or knee_angle_r < 80.0:
+                unstable_knee_detected = True
 
         # --- FEATURE 4: Shoulder Injury / Guarding Detection ---
         # Shoulder vertical displacement (asymmetry)
@@ -514,22 +509,33 @@ class InjuryRiskEngine:
         if shoulder_tilt_detected or shoulder_guarding_detected:
             if "shoulder_instability" in medical_profile.get("previous_injuries", []):
                 history_risk += 0.30
-                medical_matches.append("Previous shoulder injury")
+                medical_matches.append("Antecedent de blessure a l'epaule")
             if "shoulder_surgery" in medical_profile.get("surgeries", []):
                 history_risk += 0.40
-                medical_matches.append("Previous shoulder surgery")
+                medical_matches.append("Antecedent de chirurgie de l'epaule")
 
         if unstable_knee_detected or limp_detected:
+            if "acl_tear" in medical_profile.get("previous_injuries", []):
+                history_risk += 0.35
+                medical_matches.append("Antecedent de rupture du LCA")
             if "knee_instability" in medical_profile.get("previous_injuries", []) or "limping" in medical_profile.get("previous_injuries", []):
                 history_risk += 0.30
-                medical_matches.append("Previous knee/leg injury")
+                medical_matches.append("Antecedent d'instabilite du genou")
+            if "acl_surgery" in medical_profile.get("surgeries", []):
+                history_risk += 0.45
+                medical_matches.append("Antecedent de chirurgie du LCA")
             if "knee_surgery" in medical_profile.get("surgeries", []):
                 history_risk += 0.40
-                medical_matches.append("Previous knee surgery")
+                medical_matches.append("Antecedent de chirurgie du genou")
+
+        if limp_detected or sudden_stop_detected:
+            if "thigh_muscle_strain" in medical_profile.get("previous_injuries", []) or "hamstring_strain" in medical_profile.get("previous_injuries", []):
+                history_risk += 0.30
+                medical_matches.append("Antecedent de blessure a la cuisse")
                 
         if history_risk > 0 and medical_profile.get("repeated_injury_history", False):
-            history_risk += 0.20
-            medical_matches.append("Repeated injury history")
+            history_risk += 0.25
+            medical_matches.append("Profil de blessures repetitives")
 
         # --- INJURY RISK SCORE ENGINE ---
         risk_score = 0.0
@@ -766,9 +772,9 @@ def run_simulation():
                 
             # Draw HUD overlay
             cv2.rectangle(field_img, (0, 0), (640, 65), (15, 23, 239) if highlight_shoulder else (15, 185, 16), -1)
-            status_text = f"ATHLETE SHIELD: {result['status']} - RISK {int(result['risk_score']*100)}%"
+            status_text = f"SAFETY: {result['status']} - RISQUE {int(result['risk_score']*100)}%"
             cv2.putText(field_img, status_text, (15, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
-            sub_text = f"Simulating: {current_state} (Live Biomechanical Analysis Engine)"
+            sub_text = f"Simulation : {current_state} (Moteur d'analyse biomecanique en direct)"
             cv2.putText(field_img, sub_text, (15, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 200), 1)
             
             cv2.imwrite("static/live_stream.jpg", field_img)
@@ -880,28 +886,28 @@ def main():
             risk_status_counts[status_key] += 1
             
             f = analysis["features"]
-            if f["fall_detected"] and "Fall" not in anomalies_detected:
-                anomalies_detected.append("Fall")
-            if f["limp_detected"] and "Limping gait pattern" not in anomalies_detected:
-                anomalies_detected.append("Limping gait pattern")
-            if f["sudden_stop_detected"] and "High-deceleration impact (sudden stop)" not in anomalies_detected:
-                anomalies_detected.append("High-deceleration impact (sudden stop)")
-            if f["unstable_knee_detected"] and "Knee extension collapse / instability" not in anomalies_detected:
-                anomalies_detected.append("Knee extension collapse / instability")
+            if f["fall_detected"] and "Chute" not in anomalies_detected:
+                anomalies_detected.append("Chute")
+            if f["limp_detected"] and "Boiterie / Asymetrie de la marche" not in anomalies_detected:
+                anomalies_detected.append("Boiterie / Asymetrie de la marche")
+            if f["sudden_stop_detected"] and "Impact de forte deceleration (arret brutal)" not in anomalies_detected:
+                anomalies_detected.append("Impact de forte deceleration (arret brutal)")
+            if f["unstable_knee_detected"] and "Affaissement / Instabilite du genou" not in anomalies_detected:
+                anomalies_detected.append("Affaissement / Instabilite du genou")
 
-            # Check if shoulder injury is detected and status is OUT (INJURED)
+            # Check if shoulder injury is detected and status is OUT (INJURED)/CRITICAL
             is_shoulder_injury = f.get("shoulder_tilt_detected", False) or f.get("shoulder_guarding_detected", False)
             
             # Draw live skeleton overlay
             draw_skeleton(frame_draw, results.pose_landmarks.landmark, width, height, PLAYER_NAME, PLAYER_NUMBER, highlight_shoulder=is_shoulder_injury, is_locked=False)
             
-            if is_shoulder_injury and analysis["status"] == "OUT (INJURED)":
+            if analysis["status"] in ["CRITICAL", "OUT (INJURED)", "RED"]:
                 if current_time > injury_cooldown_until:
-                    print(f"\n[ALERT] Shoulder injury detected! Drawing skeleton and freezing screen for 3s.")
+                    print(f"\n[ALERT] Injury incident detected ({analysis['status']})! Drawing skeleton and freezing screen for 3s.")
                     
-                    # Draw skeleton with shoulder highlight and lock banner
+                    # Draw skeleton with highlight and lock banner
                     frame_draw_frozen = frame_resized.copy()
-                    draw_skeleton(frame_draw_frozen, results.pose_landmarks.landmark, width, height, PLAYER_NAME, PLAYER_NUMBER, highlight_shoulder=True, is_locked=True)
+                    draw_skeleton(frame_draw_frozen, results.pose_landmarks.landmark, width, height, PLAYER_NAME, PLAYER_NUMBER, highlight_shoulder=is_shoulder_injury, is_locked=True)
                     
                     # Save freeze-frame snapshot
                     os.makedirs("static", exist_ok=True)
@@ -937,7 +943,7 @@ def main():
         else:
             # Draw banner when no pose landmarks found
             cv2.rectangle(frame_draw, (0, 0), (width, 45), (30, 41, 59), -1)
-            cv2.putText(frame_draw, "ATHLETE SHIELD: SEARCHING FOR ATHLETE...", (15, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
+            cv2.putText(frame_draw, "SAFETY: RECHERCHE DE L'ATHLETE...", (15, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
             
         # Write processed frame to static/live_stream.jpg
         try:
@@ -954,36 +960,36 @@ def main():
     # Print session summary and diagnostic recommendation
     if session_frames > 0:
         print("\n" + "="*60)
-        print("          ATHLETE SHIELD BIOMECHANICAL ANALYSIS REPORT")
+        print("          RAPPORT D'ANALYSE BIOMECANIQUE SAFETY")
         print("="*60)
-        print(f"Video Source:             {CAMERA_SOURCE}")
-        print(f"Total Frames Processed:   {session_frames}")
-        print(f"Peak Injury Risk Score:   {max_risk_score * 100:.0f}%")
+        print(f"Source video:             {CAMERA_SOURCE}")
+        print(f"Total trames traitees:    {session_frames}")
+        print(f"Score risque maximal:     {max_risk_score * 100:.0f}%")
         
-        print("\n[Risk Status Distribution]")
+        print("\n[Distribution des statuts de risque]")
         for status, count in risk_status_counts.items():
             pct = (count / session_frames) * 100
-            print(f"  - {status:<10}: {count:>4} frames ({pct:>5.1f}%)")
+            print(f"  - {status:<10}: {count:>4} trames ({pct:>5.1f}%)")
             
-        print("\n[Biomechanical Anomalies Flagged]")
+        print("\n[Anomalies biomecaniques signalees]")
         if anomalies_detected:
             for anomaly in anomalies_detected:
-                print(f"  [!] ALERT: {anomaly}")
+                print(f"  [!] ALERTE : {anomaly}")
         else:
-            print("  [✓] All joint extensions and motion dynamics were normal.")
+            print("  [SAIN] Toutes les amplitudes articulaires et la dynamique de mouvement etaient normales.")
             
-        print("\n[Diagnostic Recommendation]")
+        print("\n[Recommandation diagnostique]")
         if max_risk_score >= 0.9:
-            print("  CRITICAL DANGER: Athlete collapsed or fell. Emergency pitch-side response recommended.")
+            print("  DANGER CRITIQUE : L'athlete s'est effondre ou est tombe. Intervention d'urgence recommandee.")
         elif max_risk_score >= 0.75:
-            print("  RED ALERT: High injury risk detected due to severe mechanical gait asymmetry or joint stress.")
-            print("  Recommendation: Substitution advised. Immediate medical examination required.")
+            print("  ALERTE ROUGE : Risque de blessure eleve detecte (severe asymetrie ou stress articulaire).")
+            print("  Recommandation : Remplacement conseille. Examen medical immediat requis.")
         elif max_risk_score >= 0.5:
-            print("  YELLOW WARNING: Moderate mechanical instability (deceleration impact or limping gait).")
-            print("  Recommendation: Active diagnostic monitoring; check joint mobility before training resumption.")
+            print("  AVERTISSEMENT JAUNE : Instabilite mecanique moderee (impact de deceleration ou boiterie).")
+            print("  Recommandation : Surveillance active ; verifier la mobilite articulaire avant de reprendre.")
         else:
-            print("  GREEN STATUS: Normal motion dynamics.")
-            print("  Recommendation: Safe to proceed with training and competition.")
+            print("  STATUT VERT : Dynamique de mouvement normale.")
+            print("  Recommandation : Securitaire pour poursuivre l'entrainement.")
         print("="*60 + "\n")
 
 if __name__ == "__main__":

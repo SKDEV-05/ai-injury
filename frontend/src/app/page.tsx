@@ -81,7 +81,7 @@ export default function Home() {
           // Trigger HTML5 Web Notification if granted
           if (typeof window !== "undefined" && "Notification" in window) {
             if (Notification.permission === "granted") {
-              new Notification(`✓ MEDICAL RAPPORT ARCHIVED`, {
+              new Notification(`✓ RAPPORT MÉDICAL ARCHIVÉ`, {
                 body: message.message,
               });
             }
@@ -93,7 +93,7 @@ export default function Home() {
           // Trigger HTML5 Web Notification if granted
           if (typeof window !== "undefined" && "Notification" in window) {
             if (Notification.permission === "granted") {
-              new Notification(`🚨 ATHLETE SHIELD WARNING`, {
+              new Notification(`🚨 ALERTE SAFETY`, {
                 body: `${alert.player_name} (${alert.status}): ${alert.description}`,
               });
             }
@@ -204,7 +204,7 @@ export default function Home() {
               <Shield className="w-4 h-4 text-white" />
             </div>
             <span className="font-bold text-sm tracking-wider uppercase hidden sm:inline md:inline">
-              Athlete Shield
+              Safety
             </span>
           </div>
 
@@ -218,7 +218,7 @@ export default function Home() {
                   : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/30"
               }`}
             >
-              <Activity className="w-4 h-4" /> <span className="hidden xs:inline md:inline">Dashboard</span>
+              <Activity className="w-4 h-4" /> <span className="hidden xs:inline md:inline">Tableau de bord</span>
             </button>
             <button
               onClick={() => { setSelectedPlayerId(null); setActiveTab("rapports"); }}
@@ -250,10 +250,10 @@ export default function Home() {
             }`} />
             <span className="text-[10px] font-extrabold uppercase text-slate-400 tracking-wider">
               {connectionStatus === "connected"
-                ? "Server Live"
+                ? "Serveur en direct"
                 : connectionStatus === "connecting"
-                ? "Connecting"
-                : "Disconnected"}
+                ? "Connexion..."
+                : "Déconnecté"}
             </span>
           </div>
 
@@ -261,7 +261,7 @@ export default function Home() {
             onClick={handleLogout}
             className="h-10 w-full px-3.5 rounded-xl text-xs font-bold text-slate-400 hover:text-red-400 hover:bg-red-500/5 transition-all flex items-center gap-2"
           >
-            <LogOut className="w-4 h-4" /> Logout
+            <LogOut className="w-4 h-4" /> Déconnexion
           </button>
         </div>
 
@@ -299,15 +299,15 @@ export default function Home() {
           <div className="space-y-6 animate-fade-in">
             <div>
               <h2 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-                <FileText className="w-5 h-5 text-emerald-400" /> Signed Clinical Medical Rapports
+                <FileText className="w-5 h-5 text-emerald-400" /> Rapports médicaux cliniques signés
               </h2>
-              <p className="text-xs text-slate-400 mt-1">Archived incident reports signed off by team physicians</p>
+              <p className="text-xs text-slate-400 mt-1">Rapports d'incidents archivés signés par les médecins de l'équipe</p>
             </div>
             
             {rapports.length === 0 ? (
               <div className="h-40 flex flex-col items-center justify-center border border-dashed border-slate-800 rounded-xl bg-slate-900/20 text-slate-500">
                 <FileText className="w-8 h-8 text-slate-600 mb-2" />
-                <p className="text-xs font-semibold">No medical rapports signed or archived yet.</p>
+                <p className="text-xs font-semibold">Aucun rapport médical signé ou archivé pour le moment.</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -317,7 +317,7 @@ export default function Home() {
                       <div className="flex justify-between items-start">
                         <div>
                           <h4 className="font-bold text-slate-100 text-base">{rap.player_name}</h4>
-                          <span className="text-[10px] text-slate-500">Player ID: {rap.player_id}</span>
+                          <span className="text-[10px] text-slate-500">ID du joueur : {rap.player_id}</span>
                         </div>
                         <span className="px-2.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase bg-red-500/10 text-red-400 border border-red-500/20">
                           {rap.status}
@@ -326,29 +326,29 @@ export default function Home() {
                       
                       <div className="space-y-2 text-xs">
                         <div>
-                          <span className="text-[10px] font-bold text-slate-500 uppercase">AI Diagnosis</span>
+                          <span className="text-[10px] font-bold text-slate-500 uppercase">Diagnostic de l'IA</span>
                           <p className="text-[11px] text-slate-300 bg-slate-950/40 p-2 rounded mt-0.5 border border-slate-800/50 leading-relaxed">{rap.description}</p>
                         </div>
                         <div>
-                          <span className="text-[10px] font-bold text-slate-500 uppercase">Physician Remarks</span>
+                          <span className="text-[10px] font-bold text-slate-500 uppercase">Remarques du médecin</span>
                           <p className="text-[11px] text-slate-300 bg-slate-950/40 p-2 rounded mt-0.5 border border-slate-800/50 leading-relaxed">{rap.comments}</p>
                         </div>
                         <div>
-                          <span className="text-[10px] font-bold text-slate-500 uppercase">Treatment Plan</span>
+                          <span className="text-[10px] font-bold text-slate-500 uppercase">Plan de traitement</span>
                           <p className="text-[11px] text-emerald-400 bg-slate-950/40 p-2 rounded mt-0.5 border border-slate-800/50 leading-relaxed">{rap.treatment_plan}</p>
                         </div>
                       </div>
                     </CardContent>
                     
                     <div className="flex justify-between items-center border-t border-slate-800/50 pt-2.5 mt-3 text-[10px] text-slate-500 font-semibold">
-                      <span>Doctor: <strong className="text-slate-300">Dr. {rap.doctor_name}</strong></span>
+                      <span>Médecin : <strong className="text-slate-300">Dr. {rap.doctor_name}</strong></span>
                       <div className="flex items-center gap-3">
                         {rap.pdf_url && (
                           <button
                             onClick={() => handleDownloadPDF(rap.pdf_url)}
                             className="text-sky-400 hover:text-sky-300 flex items-center gap-1 font-bold bg-transparent border-none cursor-pointer transition-colors"
                           >
-                            <Download className="w-3.5 h-3.5" /> Download PDF
+                            <Download className="w-3.5 h-3.5" /> Télécharger le PDF
                           </button>
                         )}
                         <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {rap.timestamp}</span>
