@@ -1,120 +1,393 @@
 {
+  "engine_version": "v3.0",
   "pose_backend": "tasks",
-  "total_scenarios": 5,
-  "scenario_accuracy_pct": 60.0,
-  "overall_avg_fps": 4.6,
-  "overall_latency_ms": 216.5,
-  "status_flickers_baseline": 149,
-  "status_flickers_ours": 41,
-  "flicker_reduction_pct": 72.5,
+  "person_detector_enabled": true,
+  "total_scenarios": 7,
+  "confusion_matrix": {
+    "TP": 4,
+    "FP": 0,
+    "TN": 2,
+    "FN": 1
+  },
+  "precision": 1.0,
+  "recall": 0.8,
+  "f1_score": 0.889,
+  "specificity": 1.0,
+  "false_positive_rate": 0.0,
+  "false_negative_rate": 0.2,
+  "scenario_accuracy_pct": 85.7,
+  "overall_avg_fps": 26.7,
+  "overall_latency_ms": 42.2,
+  "overall_pose_coverage_pct": 97.6,
   "scenarios": [
     {
       "id": "hafidi_acl",
       "player_name": "Abdelilah Hafidi",
       "club": "Raja Club Athletic",
       "video": "hafidi_injury.mp4",
-      "frames_analyzed": 180,
-      "pose_coverage_pct": 77.8,
-      "avg_fps": 3.8,
-      "latency_ms": 263.7,
-      "peak_risk_ours": 1.0,
-      "peak_risk_baseline": 1.0,
-      "min_knee_angle": 7.4,
+      "frames_analyzed": 316,
+      "pose_coverage_pct": 89.6,
+      "crop_fallback_frames": 27,
+      "mean_pose_confidence": 0.84,
+      "avg_fps": 25.4,
+      "latency_ms": 39.3,
+      "peak_risk_ours": 0.65,
+      "unique_tracks": 10,
+      "confirmed_tracks": 6,
+      "uncertain_identity_alerts": 0,
       "anomalies_detected": [
-        "Genou instable",
-        "Protection épaule",
-        "Épaule inclinée"
+        "shoulder_tilt_detected",
+        "unstable_knee_detected"
       ],
-      "status_flickers_ours": 12,
-      "status_flickers_baseline": 44,
+      "status_flickers_ours": 35,
       "expected_injury": true,
-      "predicted_injury": true
+      "predicted_injury": true,
+      "evidence_samples": [
+        {
+          "track_id": 2,
+          "bbox": [
+            0.1601,
+            0.0,
+            0.5609,
+            0.7162
+          ],
+          "body_region": "knee",
+          "timestamp_s": 2.5,
+          "supporting_evidence": [
+            "Instabilit\u00e9 / Flexion critique genou (60.3\u00b0)",
+            "Protection / D\u00e9s\u00e9quilibre de l'\u00e9paule"
+          ],
+          "detection_confidence": 0.85,
+          "pose_confidence": 0.97,
+          "tracking_confidence": 1.0,
+          "pose_source": "full_frame",
+          "identity_status": "CONFIRMED"
+        },
+        {
+          "track_id": 1,
+          "bbox": [
+            0.1801,
+            0.2994,
+            0.7435,
+            0.8371
+          ],
+          "body_region": "knee",
+          "timestamp_s": 4.0,
+          "supporting_evidence": [
+            "Instabilit\u00e9 / Flexion critique genou (76.2\u00b0)",
+            "Protection / D\u00e9s\u00e9quilibre de l'\u00e9paule",
+            "D\u00e9s\u00e9quilibre postural r\u00e9p\u00e9t\u00e9"
+          ],
+          "detection_confidence": 0.85,
+          "pose_confidence": 0.727,
+          "tracking_confidence": 1.0,
+          "pose_source": "full_frame",
+          "identity_status": "CONFIRMED"
+        },
+        {
+          "track_id": 2,
+          "bbox": [
+            0.3247,
+            0.1824,
+            0.6458,
+            0.9448
+          ],
+          "body_region": "knee",
+          "timestamp_s": 9.43,
+          "supporting_evidence": [
+            "Instabilit\u00e9 / Flexion critique genou (42.8\u00b0)",
+            "Protection / D\u00e9s\u00e9quilibre de l'\u00e9paule"
+          ],
+          "detection_confidence": 0.85,
+          "pose_confidence": 0.924,
+          "tracking_confidence": 1.0,
+          "pose_source": "full_frame",
+          "identity_status": "CONFIRMED"
+        }
+      ]
     },
     {
       "id": "benhalib_acl",
       "player_name": "Mahmoud Benhalib",
       "club": "Raja Club Athletic",
       "video": "benhalib_injury.mp4",
-      "frames_analyzed": 180,
-      "pose_coverage_pct": 80.0,
-      "avg_fps": 4.2,
-      "latency_ms": 237.9,
-      "peak_risk_ours": 0.7,
-      "peak_risk_baseline": 1.0,
-      "min_knee_angle": 95.1,
+      "frames_analyzed": 541,
+      "pose_coverage_pct": 100.0,
+      "crop_fallback_frames": 26,
+      "mean_pose_confidence": 0.86,
+      "avg_fps": 32.9,
+      "latency_ms": 30.4,
+      "peak_risk_ours": 0.55,
+      "unique_tracks": 20,
+      "confirmed_tracks": 15,
+      "uncertain_identity_alerts": 0,
       "anomalies_detected": [
-        "Arrêt brutal",
-        "Chute",
-        "Protection épaule",
-        "Épaule inclinée"
+        "limp_detected",
+        "shoulder_guarding_detected",
+        "shoulder_tilt_detected",
+        "sudden_stop_detected"
       ],
-      "status_flickers_ours": 8,
-      "status_flickers_baseline": 26,
+      "status_flickers_ours": 27,
       "expected_injury": true,
-      "predicted_injury": true
+      "predicted_injury": true,
+      "evidence_samples": [
+        {
+          "track_id": 14,
+          "bbox": [
+            0.007,
+            0.0423,
+            0.2743,
+            0.9714
+          ],
+          "body_region": "lower_limb/gait",
+          "timestamp_s": 12.27,
+          "supporting_evidence": [
+            "Boiterie / Asym\u00e9trie foul\u00e9e (72%)",
+            "Protection / D\u00e9s\u00e9quilibre de l'\u00e9paule"
+          ],
+          "detection_confidence": 0.85,
+          "pose_confidence": 0.925,
+          "tracking_confidence": 1.0,
+          "pose_source": "full_frame",
+          "identity_status": "CONFIRMED"
+        }
+      ]
     },
     {
       "id": "salah_shoulder",
       "player_name": "Mohamed Salah",
       "club": "Liverpool FC",
       "video": "salah_injury.mp4",
-      "frames_analyzed": 180,
-      "pose_coverage_pct": 91.7,
-      "avg_fps": 4.4,
-      "latency_ms": 229.3,
-      "peak_risk_ours": 1.0,
-      "peak_risk_baseline": 1.0,
-      "min_knee_angle": 23.4,
+      "frames_analyzed": 318,
+      "pose_coverage_pct": 100.0,
+      "crop_fallback_frames": 2,
+      "mean_pose_confidence": 0.829,
+      "avg_fps": 29.3,
+      "latency_ms": 34.2,
+      "peak_risk_ours": 0.65,
+      "unique_tracks": 10,
+      "confirmed_tracks": 7,
+      "uncertain_identity_alerts": 0,
       "anomalies_detected": [
-        "Boiterie",
-        "Genou instable",
-        "Protection épaule",
-        "Épaule inclinée"
+        "fall_detected",
+        "shoulder_guarding_detected",
+        "shoulder_tilt_detected",
+        "unstable_knee_detected"
       ],
-      "status_flickers_ours": 12,
-      "status_flickers_baseline": 44,
+      "status_flickers_ours": 30,
       "expected_injury": true,
-      "predicted_injury": true
+      "predicted_injury": true,
+      "evidence_samples": [
+        {
+          "track_id": 3,
+          "bbox": [
+            0.1795,
+            0.6083,
+            0.5619,
+            0.7898
+          ],
+          "body_region": "knee",
+          "timestamp_s": 4.1,
+          "supporting_evidence": [
+            "Instabilit\u00e9 / Flexion critique genou (66.9\u00b0)",
+            "Protection / D\u00e9s\u00e9quilibre de l'\u00e9paule"
+          ],
+          "detection_confidence": 0.85,
+          "pose_confidence": 0.95,
+          "tracking_confidence": 1.0,
+          "pose_source": "full_frame",
+          "identity_status": "CONFIRMED"
+        },
+        {
+          "track_id": 3,
+          "bbox": [
+            0.3488,
+            0.4887,
+            0.5775,
+            0.6973
+          ],
+          "body_region": "knee",
+          "timestamp_s": 5.73,
+          "supporting_evidence": [
+            "Instabilit\u00e9 / Flexion critique genou (48.2\u00b0)",
+            "Protection / D\u00e9s\u00e9quilibre de l'\u00e9paule",
+            "D\u00e9s\u00e9quilibre postural r\u00e9p\u00e9t\u00e9"
+          ],
+          "detection_confidence": 0.85,
+          "pose_confidence": 0.894,
+          "tracking_confidence": 1.0,
+          "pose_source": "full_frame",
+          "identity_status": "CONFIRMED"
+        },
+        {
+          "track_id": 1,
+          "bbox": [
+            0.5061,
+            0.5664,
+            0.9231,
+            0.8216
+          ],
+          "body_region": "knee",
+          "timestamp_s": 8.77,
+          "supporting_evidence": [
+            "Instabilit\u00e9 / Flexion critique genou (76.9\u00b0)",
+            "D\u00e9s\u00e9quilibre postural r\u00e9p\u00e9t\u00e9"
+          ],
+          "detection_confidence": 0.85,
+          "pose_confidence": 0.944,
+          "tracking_confidence": 1.0,
+          "pose_source": "full_frame",
+          "identity_status": "CONFIRMED"
+        }
+      ]
     },
     {
       "id": "neymar_ankle_knee",
       "player_name": "Neymar Jr",
       "club": "Santos FC",
       "video": "neymar_jr.mp4",
-      "frames_analyzed": 180,
-      "pose_coverage_pct": 0.6,
-      "avg_fps": 8.2,
-      "latency_ms": 121.4,
-      "peak_risk_ours": 0.0,
-      "peak_risk_baseline": 0.0,
-      "min_knee_angle": 148.9,
-      "anomalies_detected": [],
-      "status_flickers_ours": 0,
-      "status_flickers_baseline": 0,
+      "frames_analyzed": 372,
+      "pose_coverage_pct": 98.9,
+      "crop_fallback_frames": 235,
+      "mean_pose_confidence": 0.913,
+      "avg_fps": 13.0,
+      "latency_ms": 76.9,
+      "peak_risk_ours": 0.4,
+      "unique_tracks": 27,
+      "confirmed_tracks": 22,
+      "uncertain_identity_alerts": 0,
+      "anomalies_detected": [
+        "shoulder_guarding_detected",
+        "shoulder_tilt_detected",
+        "sudden_stop_detected"
+      ],
+      "status_flickers_ours": 10,
       "expected_injury": true,
-      "predicted_injury": false
+      "predicted_injury": false,
+      "evidence_samples": []
     },
     {
-      "id": "normal_run",
-      "player_name": "Athlète Contrôle (Course)",
-      "club": "Botola Pro Test",
+      "id": "run_test_verified_injury",
+      "player_name": "Verified Pitch Injury Clip (run_test.mp4)",
+      "club": "Control Audit",
       "video": "run_test.mp4",
-      "frames_analyzed": 180,
-      "pose_coverage_pct": 98.3,
-      "avg_fps": 4.3,
-      "latency_ms": 230.4,
-      "peak_risk_ours": 1.0,
-      "peak_risk_baseline": 0.95,
-      "min_knee_angle": 14.8,
+      "frames_analyzed": 416,
+      "pose_coverage_pct": 99.5,
+      "crop_fallback_frames": 8,
+      "mean_pose_confidence": 0.8,
+      "avg_fps": 32.9,
+      "latency_ms": 30.4,
+      "peak_risk_ours": 0.8,
+      "unique_tracks": 16,
+      "confirmed_tracks": 13,
+      "uncertain_identity_alerts": 0,
       "anomalies_detected": [
-        "Boiterie",
-        "Genou instable",
-        "Épaule inclinée"
+        "shoulder_guarding_detected",
+        "shoulder_tilt_detected",
+        "unstable_knee_detected"
       ],
-      "status_flickers_ours": 9,
-      "status_flickers_baseline": 35,
+      "status_flickers_ours": 46,
+      "expected_injury": true,
+      "predicted_injury": true,
+      "evidence_samples": [
+        {
+          "track_id": 3,
+          "bbox": [
+            0.184,
+            0.4215,
+            0.6534,
+            0.7321
+          ],
+          "body_region": "knee",
+          "timestamp_s": 3.76,
+          "supporting_evidence": [
+            "Instabilit\u00e9 / Flexion critique genou (78.2\u00b0)",
+            "Protection / D\u00e9s\u00e9quilibre de l'\u00e9paule"
+          ],
+          "detection_confidence": 0.85,
+          "pose_confidence": 0.995,
+          "tracking_confidence": 1.0,
+          "pose_source": "full_frame",
+          "identity_status": "CONFIRMED"
+        },
+        {
+          "track_id": 3,
+          "bbox": [
+            0.0306,
+            0.3147,
+            0.6518,
+            0.6707
+          ],
+          "body_region": "knee",
+          "timestamp_s": 5.28,
+          "supporting_evidence": [
+            "Instabilit\u00e9 / Flexion critique genou (85.9\u00b0)",
+            "Protection / D\u00e9s\u00e9quilibre de l'\u00e9paule",
+            "D\u00e9s\u00e9quilibre postural r\u00e9p\u00e9t\u00e9"
+          ],
+          "detection_confidence": 0.85,
+          "pose_confidence": 0.992,
+          "tracking_confidence": 1.0,
+          "pose_source": "full_frame",
+          "identity_status": "CONFIRMED"
+        },
+        {
+          "track_id": 3,
+          "bbox": [
+            0.1364,
+            0.3787,
+            0.7336,
+            0.8068
+          ],
+          "body_region": "knee",
+          "timestamp_s": 6.84,
+          "supporting_evidence": [
+            "Instabilit\u00e9 / Flexion critique genou (62.9\u00b0)",
+            "Protection / D\u00e9s\u00e9quilibre de l'\u00e9paule",
+            "D\u00e9s\u00e9quilibre postural r\u00e9p\u00e9t\u00e9"
+          ],
+          "detection_confidence": 0.85,
+          "pose_confidence": 0.937,
+          "tracking_confidence": 1.0,
+          "pose_source": "full_frame",
+          "identity_status": "CONFIRMED"
+        },
+        {
+          "track_id": 3,
+          "bbox": [
+            0.0,
+            0.2924,
+            0.7272,
+            0.7778
+          ],
+          "body_region": "knee",
+          "timestamp_s": 8.36,
+          "supporting_evidence": [
+            "Instabilit\u00e9 / Flexion critique genou (57.3\u00b0)",
+            "Protection / D\u00e9s\u00e9quilibre de l'\u00e9paule",
+            "D\u00e9s\u00e9quilibre postural r\u00e9p\u00e9t\u00e9"
+          ],
+          "detection_confidence": 0.85,
+          "pose_confidence": 0.991,
+          "tracking_confidence": 1.0,
+          "pose_source": "full_frame",
+          "identity_status": "CONFIRMED"
+        }
+      ]
+    }
+  ],
+  "negative_controls": [
+    {
+      "id": "control_normal_sprint",
       "expected_injury": false,
-      "predicted_injury": true
+      "predicted_injury": false,
+      "peak_risk_ours": 0.0
+    },
+    {
+      "id": "control_normal_jump_landing",
+      "expected_injury": false,
+      "predicted_injury": false,
+      "peak_risk_ours": 0.0
     }
   ]
 }

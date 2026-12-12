@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from fpdf import FPDF
 
 import database as db
+import video_metadata
 from video_worker import VideoAnalysisWorker
 
 # Setup Logging
@@ -252,12 +253,13 @@ def create_custom_player(req: CustomPlayerRequest):
 
 @app.get("/presets")
 def get_demo_presets():
-    """Return offline-ready demonstration scenarios mapped to local MP4 clips."""
+    """Return the featured Abdelilah Hafidi demonstration scenario with full FFmpeg metadata."""
     base_dir = os.path.dirname(os.path.abspath(__file__))
+    hafidi_path = os.path.join(base_dir, "hafidi_injury.mp4")
     candidates = [
         {
             "id": "hafidi_acl",
-            "label": "Abdelilah Hafidi — Raja CA (Rupture LCA)",
+            "label": "Abdelilah Hafidi — Raja CA (Analyse Biomécanique Genou)",
             "source": "hafidi_injury.mp4",
             "player_id": "abdelilah_hafidi",
             "player_name": "Abdelilah Hafidi",
@@ -266,62 +268,21 @@ def get_demo_presets():
             "club": "Raja Club Athletic",
             "target_color": "green",
             "avatar_url": "/static/hafidi_image.webp",
-            "tag": "Botola Pro • Genou / LCA",
-        },
-        {
-            "id": "benhalib_acl",
-            "label": "Mahmoud Benhalib — Raja CA (Trauma Genou)",
-            "source": "benhalib_injury.mp4",
-            "player_id": "mahmoud_benhalib",
-            "player_name": "Mahmoud Benhalib",
-            "player_number": 10,
-            "player_position": "Attaquant",
-            "club": "Raja Club Athletic",
-            "target_color": "auto",
-            "avatar_url": "",
-            "tag": "Botola Pro • Genou / Ménisque",
-        },
-        {
-            "id": "salah_shoulder",
-            "label": "Mohamed Salah — Trauma Épaule",
-            "source": "salah_injury.mp4",
-            "player_id": "mohamed_salah",
-            "player_name": "Mohamed Salah",
-            "player_number": 11,
-            "player_position": "Ailier Droit",
-            "club": "Liverpool FC",
-            "target_color": "auto",
-            "avatar_url": "/static/salah_injury.jpeg",
-            "tag": "Épaule • Chute & Protection",
-        },
-        {
-            "id": "neymar_ankle",
-            "label": "Neymar Jr — Instabilité Cheville/Genou",
-            "source": "neymar_jr.mp4",
-            "player_id": "neymar_jr",
-            "player_name": "Neymar Jr",
-            "player_number": 10,
-            "player_position": "Ailier Gauche",
-            "club": "Santos FC",
-            "target_color": "yellow",
-            "avatar_url": "",
-            "tag": "Cheville / Genou",
-        },
-        {
-            "id": "normal_run",
-            "label": "Course Normale — Contrôle Sain (Baseline)",
-            "source": "run_test.mp4",
-            "player_id": "achraf_dari",
-            "player_name": "Achraf Dari (Contrôle)",
-            "player_number": 20,
-            "player_position": "Défenseur Central",
-            "club": "Équipe Nationale Maroc",
-            "target_color": "auto",
-            "avatar_url": "",
-            "tag": "Contrôle Sain • 0 Blessure",
+            "tag": "Botola Pro • Vidéo Officielle",
+            "metadata": video_metadata.extract_video_metadata(hafidi_path) if os.path.exists(hafidi_path) else {},
         },
     ]
     return [c for c in candidates if os.path.exists(os.path.join(base_dir, c["source"]))]
+
+
+@app.get("/video-info")
+def get_video_info(source: str = "hafidi_injury.mp4"):
+    """Extract full FFmpeg metadata for a local or uploaded video."""
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    candidate = source if os.path.isabs(source) else os.path.join(base_dir, source)
+    if not os.path.exists(candidate):
+        return {"status": "error", "message": f"Vidéo introuvable: {source}"}
+    return {"status": "success", "metadata": video_metadata.extract_video_metadata(candidate)}
 
 @app.get("/benchmark")
 def get_benchmark_results():
@@ -392,11 +353,46 @@ async def process_analysis_dict(data: dict) -> dict:
 
     player = PLAYERS_DB[player_id]
     old_status = player.get("status", "SAFE")
-    player["risk_score"] = data["risk_score"]
-    player["status"] = data["status"]
-    player["features"] = data["features"]
-    player["medical_matches"] = data.get("medical_matches", [])
-    player["risk_breakdown"] = data.get("risk_breakdown", [])
+
+    # Track live frame values
+    live_status = data["status"]
+    live_risk = float(data["risk_score"])
+    live_kin = float(data.get("kinematic_risk_score", live_risk))
+
+    # Latch highest confirmed incident so trailing calm frames never erase a detected injury back to SAFE
+    prev_peak_risk = float(player.get("peak_risk_score", 0.0))
+    prev_peak_kin = float(player.get("peak_kinematic_risk_score", 0.0))
+    is_confirmed_incident = live_status in ("CRITICAL", "HIGH RISK", "RED", "OUT (INJURED)")
+    if is_confirmed_incident and live_risk >= prev_peak_risk:
+        player["peak_risk_score"] = live_risk
+        player["peak_kinematic_risk_score"] = max(prev_peak_kin, live_kin)
+        player["peak_status"] = live_status
+        player["peak_breakdown"] = data.get("risk_breakdown", [])
+        player["peak_evidence"] = data.get("evidence")
+        player["peak_features"] = data["features"]
+        player["incident_detected"] = True
+
+    if player.get("incident_detected"):
+        player["risk_score"] = max(live_risk, float(player.get("peak_risk_score", live_risk)))
+        player["kinematic_risk_score"] = max(live_kin, float(player.get("peak_kinematic_risk_score", live_kin)))
+        player["status"] = player.get("peak_status", live_status)
+        player["risk_breakdown"] = player.get("peak_breakdown") or data.get("risk_breakdown", [])
+        player["evidence"] = player.get("peak_evidence") or data.get("evidence")
+        player["features"] = player.get("peak_features") if live_status == "SAFE" else data["features"]
+    else:
+        player["risk_score"] = live_risk
+        player["kinematic_risk_score"] = live_kin
+        player["status"] = live_status
+        player["risk_breakdown"] = data.get("risk_breakdown", [])
+        player["evidence"] = data.get("evidence")
+        player["features"] = data["features"]
+
+    player["live_status"] = live_status
+    player["live_risk_score"] = live_risk
+    player["medical_matches"] = data.get("medical_matches", []) or player.get("medical_matches", [])
+    player["pose_confidence"] = data.get("pose_confidence", 0.0)
+    player["track_id"] = data.get("track_id")
+    player["active_tracks"] = data.get("active_tracks", 1)
     player["fps"] = data.get("fps", 0.0)
     player["latency_ms"] = data.get("latency_ms", 0.0)
 
@@ -590,15 +586,32 @@ async def trigger_event(event: CustomEvent):
 
 @app.post("/upload-video")
 async def upload_video(file: UploadFile = File(...)):
-    os.makedirs("static", exist_ok=True)
-    file_path = os.path.join("static", "uploaded_video.mp4")
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    static_dir = os.path.join(base_dir, "static")
+    os.makedirs(static_dir, exist_ok=True)
+    raw_ext = os.path.splitext(file.filename or "video.mp4")[1] or ".mp4"
+    raw_path = os.path.join(static_dir, f"uploaded_raw{raw_ext}")
+    normalized_path = os.path.join(static_dir, "uploaded_video.mp4")
     try:
-        with open(file_path, "wb") as buffer:
+        with open(raw_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
-        logger.info(f"Successfully uploaded video: {file.filename} saved to {file_path}")
-        return {"status": "success", "filePath": file_path, "filename": file.filename}
+        metadata = video_metadata.normalize_uploaded_video(raw_path, normalized_path)
+        metadata["original_filename"] = file.filename
+        if raw_path != normalized_path and os.path.exists(raw_path):
+            try:
+                os.remove(raw_path)
+            except OSError:
+                pass
+        rel_path = os.path.join("static", "uploaded_video.mp4")
+        logger.info(f"Uploaded & FFmpeg-processed video: {file.filename} -> {normalized_path}")
+        return {
+            "status": "success",
+            "filePath": rel_path,
+            "filename": file.filename,
+            "metadata": metadata,
+        }
     except Exception as e:
-        logger.error(f"Failed to save uploaded video: {e}")
+        logger.error(f"Failed to save/process uploaded video: {e}")
         return {"status": "error", "message": str(e)}
 
 def safe_str(s):
@@ -1636,6 +1649,12 @@ def get_analysis_status():
         "source": st["source"],
         "player_id": st["player_id"],
         "pose_backend": st["pose_backend"],
+        "frame_index": st["frame_index"],
+        "total_frames": st["total_frames"],
+        "progress_pct": st["progress_pct"],
+        "pass_count": st["pass_count"],
+        "max_passes": st["max_passes"],
+        "completed": st["completed"],
     }
 
 @app.post("/sign-rapport")

@@ -8,3 +8,4 @@ mediapipe
 fpdf2
 matplotlib
 yt-dlp
+imageio-ffmpeg

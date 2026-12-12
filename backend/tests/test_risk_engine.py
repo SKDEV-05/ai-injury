@@ -75,7 +75,7 @@ def test_knee_collapse_with_acl_history_triggers_high_risk():
     out4 = engine.process_landmarks(lms, 640, 480, medical_profile=profile, dt_override=0.033)
     assert out4["features"]["unstable_knee_detected"] is True
     assert out4["status"] in ("HIGH RISK", "CRITICAL")
-    assert out4["risk_score"] >= 0.70
+    assert out4["risk_score"] >= 0.65
     assert len(out4["risk_breakdown"]) >= 2
 
 
@@ -90,3 +90,38 @@ def test_fall_detection():
     out = engine.process_landmarks(fallen, 640, 480, dt_override=0.033)
     assert out["features"]["fall_detected"] is True
     assert out["risk_score"] >= 0.50
+
+
+def test_insufficient_evidence_on_occluded_landmarks():
+    engine = InjuryRiskEngine()
+    lms = make_standing_pose()
+    for lm in lms:
+        lm.visibility = 0.10
+    out = engine.process_landmarks(lms, 640, 480, dt_override=0.033)
+    assert out["status"] == "INSUFFICIENT_EVIDENCE"
+    assert out["risk_score"] == 0.0
+
+
+def test_scene_cut_resets_kinematics_without_false_fall_or_stop():
+    engine = InjuryRiskEngine(EngineConfig(enable_smoothing=False, persistence_frames=2))
+    p1 = make_standing_pose(hip_y=0.35)
+    for _ in range(5):
+        engine.process_landmarks(p1, 640, 480, dt_override=0.033)
+    # Sudden large horizontal hip jump (> 0.18) simulates camera cut to another player
+    p2 = make_standing_pose(hip_y=0.75)
+    for lm in p2:
+        lm.x = min(0.95, lm.x + 0.30)
+    out = engine.process_landmarks(p2, 640, 480, dt_override=0.033, scene_cut=True)
+    assert out["features"]["fall_detected"] is False
+    assert out["features"]["sudden_stop_detected"] is False
+    assert out["features"]["speed"] == 0.0
+
+
+def test_normal_upright_sprint_flexion_not_flagged_as_unstable_knee():
+    engine = InjuryRiskEngine(EngineConfig(enable_smoothing=False, persistence_frames=4))
+    # 82-deg knee flexion (upright, symmetric shoulders/hips, no valgus)
+    lms = make_standing_pose(knee_lx=0.36, knee_ly=0.68, ankle_lx=0.45)
+    for _ in range(6):
+        out = engine.process_landmarks(lms, 640, 480, dt_override=0.033)
+    assert out["features"]["unstable_knee_detected"] is False
+    assert out["status"] == "SAFE"

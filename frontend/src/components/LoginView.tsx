@@ -1,8 +1,6 @@
 "use client";
 import React, { useState } from "react";
-import { Server, Mail, Lock } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { Shield, Server, Mail, Lock, ArrowRight, Activity, Cpu, Film } from "lucide-react";
 import { ServerConfig } from "../types";
 
 interface LoginViewProps {
@@ -10,124 +8,131 @@ interface LoginViewProps {
 }
 
 export default function LoginView({ onLogin }: LoginViewProps) {
-  const [email, setEmail] = useState("medical@safety.com");
-  const [password, setPassword] = useState("password123");
-  const [serverIp, setServerIp] = useState("127.0.0.1");
+  const [email, setEmail] = useState("dr.safety@athleteshield.ma");
+  const [password, setPassword] = useState("••••••••••••");
+  const [ip, setIp] = useState("127.0.0.1");
   const [port, setPort] = useState("8050");
-  const [isLoading, setIsLoading] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!serverIp || !port) return;
-    setIsLoading(true);
-    setTimeout(() => {
-      onLogin({ email, ip: serverIp, port });
-      setIsLoading(false);
-    }, 800);
+    onLogin({ ip: ip.trim() || "127.0.0.1", port: port.trim() || "8050", email });
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] p-4 relative overflow-hidden select-none">
-      {/* Decorative Light Medical Glows */}
-      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-sky-200/40 rounded-full blur-3xl pointer-events-none animate-float" />
-      <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-teal-200/40 rounded-full blur-3xl pointer-events-none animate-float" style={{ animationDelay: "2s" }} />
-
-      <Card className="w-full max-w-md bg-white border border-slate-200 relative z-10 shadow-xl rounded-2xl overflow-hidden">
-        {/* Subtle upper accent gradient bar */}
-        <div className="h-1.5 bg-gradient-to-r from-sky-500 to-teal-500" />
-        
-        <CardHeader className="text-center pb-2 pt-6">
-          <div className="mx-auto w-16 h-16 bg-sky-50 rounded-2xl flex items-center justify-center mb-4 shadow-sm border border-sky-100">
-            <img 
-              src="/dr_safety_logo.png" 
-              alt="Dr. Safety Logo" 
-              className="w-12 h-12 object-contain"
-            />
-          </div>
-          <CardTitle className="text-2xl font-extrabold tracking-tight text-slate-900">
-            SAFETY
-          </CardTitle>
-          <CardDescription className="text-slate-500 font-medium">
-            Biométrie sportive & Détection des risques de blessure
-          </CardDescription>
-        </CardHeader>
-        
-        <CardContent className="pb-6">
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Email */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5 text-slate-400" /> Adresse e-mail
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full h-10 px-3 bg-white border border-slate-200 rounded-lg text-slate-800 text-sm focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition-all"
-                placeholder="medical@safety.com"
-              />
+    <div className="min-h-screen flex items-center justify-center p-6">
+      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 rounded-3xl overflow-hidden border border-slate-800/80 bg-[#0b1222]/90 backdrop-blur-xl shadow-2xl shadow-sky-950/30">
+        {/* Left Hero Panel */}
+        <div className="lg:col-span-6 p-8 lg:p-12 flex flex-col justify-between bg-gradient-to-br from-sky-950/60 via-[#0b1326] to-teal-950/40 border-b lg:border-b-0 lg:border-r border-slate-800/80">
+          <div>
+            <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-sky-500/10 border border-sky-500/25 text-sky-300 text-xs font-semibold tracking-wider uppercase mb-6">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              Engine v3.0 • Multi-Pose + FFmpeg
             </div>
 
-            {/* Password */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-slate-400" /> Mot de passe
-              </label>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full h-10 px-3 bg-white border border-slate-200 rounded-lg text-slate-800 text-sm focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition-all"
-                placeholder="••••••••"
-              />
-            </div>
-
-            {/* Server Settings */}
-            <div className="border-t border-slate-100 pt-4 space-y-3">
-              <h4 className="text-xs font-bold text-slate-400 tracking-wider uppercase flex items-center gap-1.5">
-                <Server className="w-3.5 h-3.5 text-slate-400" /> Paramètres de connexion
-              </h4>
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-2 space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500">IP du serveur</label>
-                  <input
-                    type="text"
-                    required
-                    value={serverIp}
-                    onChange={(e) => setServerIp(e.target.value)}
-                    className="w-full h-9 px-3 bg-white border border-slate-200 rounded-lg text-slate-800 text-xs focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition-all"
-                    placeholder="localhost"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500">Port</label>
-                  <input
-                    type="text"
-                    required
-                    value={port}
-                    onChange={(e) => setPort(e.target.value)}
-                    className="w-full h-9 px-3 bg-white border border-slate-200 rounded-lg text-slate-800 text-xs focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition-all"
-                    placeholder="8050"
-                  />
-                </div>
+            <div className="flex items-center gap-3.5 mb-5">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-sky-500 to-teal-400 flex items-center justify-center shadow-lg shadow-sky-500/25">
+                <Shield className="w-6 h-6 text-slate-950 stroke-[2.4]" />
+              </div>
+              <div>
+                <h1 className="text-2xl font-bold tracking-tight text-white">ATHLETE SHIELD</h1>
+                <p className="text-xs font-medium text-sky-400 tracking-wide uppercase">Dr. Safety • Biomechanical AI</p>
               </div>
             </div>
 
-            <Button
-              type="submit"
-              disabled={isLoading}
-              className="w-full h-11 bg-gradient-to-r from-sky-600 to-teal-500 hover:from-sky-500 hover:to-teal-400 text-white font-semibold rounded-lg shadow-md hover:shadow-lg transition-all duration-300 mt-4 cursor-pointer"
-            >
-              {isLoading ? "Connexion au flux en direct..." : "Accéder au portail médical"}
-            </Button>
-          </form>
-          <div className="text-center mt-4 text-[10px] text-slate-400 font-medium">
-            Astuce : Assurez-vous que le serveur uvicorn fonctionne sur l'hôte et le port spécifiés.
+            <p className="text-slate-300 text-sm leading-relaxed mb-8">
+              Plateforme de surveillance biomécanique et d&apos;identification multi-joueurs. Extraction complète des métadonnées vidéo via FFmpeg, suivi persistant par identifiant et évaluation des risques fondée sur des preuves visuelles.
+            </p>
           </div>
-        </CardContent>
-      </Card>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-xl p-3.5 bg-slate-900/70 border border-slate-800/90">
+              <Cpu className="w-4 h-4 text-sky-400 mb-2" />
+              <div className="text-sm font-bold text-white tabular-nums">26.7 FPS</div>
+              <div className="text-[11px] text-slate-400">Pipeline v3.0</div>
+            </div>
+            <div className="rounded-xl p-3.5 bg-slate-900/70 border border-slate-800/90">
+              <Activity className="w-4 h-4 text-emerald-400 mb-2" />
+              <div className="text-sm font-bold text-white tabular-nums">97.6%</div>
+              <div className="text-[11px] text-slate-400">Couverture Pose</div>
+            </div>
+            <div className="rounded-xl p-3.5 bg-slate-900/70 border border-slate-800/90">
+              <Film className="w-4 h-4 text-teal-400 mb-2" />
+              <div className="text-sm font-bold text-white">FFmpeg</div>
+              <div className="text-[11px] text-slate-400">Inspecteur Vidéo</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Form Panel */}
+        <div className="lg:col-span-6 p-8 lg:p-12 flex flex-col justify-center">
+          <div className="mb-7">
+            <h2 className="text-xl font-bold text-white mb-1">Connexion Command Center</h2>
+            <p className="text-sm text-slate-400">Connectez-vous au serveur d&apos;analyse biomécanique FastAPI.</p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">Email Médical / Staff</label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500 transition-colors"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">Mot de passe</label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-800 text-sm text-white focus:outline-none focus:border-sky-500 transition-colors"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 pt-1">
+              <div className="col-span-2">
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">Serveur IA (IP / Host)</label>
+                <div className="relative">
+                  <Server className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={ip}
+                    onChange={(e) => setIp(e.target.value)}
+                    className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-slate-900/80 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">Port</label>
+                <input
+                  type="text"
+                  value={port}
+                  onChange={(e) => setPort(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-900/80 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full mt-2 py-3 px-4 rounded-xl bg-gradient-to-r from-sky-500 to-teal-500 hover:from-sky-400 hover:to-teal-400 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-sky-500/20 transition-all cursor-pointer"
+            >
+              Ouvrir la Console d&apos;Analyse
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </form>
+        </div>
+      </div>
     </div>
   );
 }

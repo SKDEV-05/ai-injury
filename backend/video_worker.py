@@ -1,7 +1,10 @@
 """
-In-Process Video Analysis Worker & Zero-Disk MJPEG Streamer
-Replaces subprocess polling + disk live_stream.jpg writes with an in-memory
-thread-safe JPEG buffer and direct asyncio callback dispatch.
+In-Process Multi-Person Video Analysis Worker & Zero-Disk MJPEG Streamer (v3.0)
+- Multi-pose MediaPipe Tasks detection (num_poses=5, calibrated confidence)
+- Persistent MultiPlayerTracker (prevents identity jumping across players)
+- Scene-cut detector (resets tracker & kinematic buffers on camera cuts)
+- Producer-consumer drop-oldest frame queue for live camera/stream sources
+- Thread-safe in-memory JPEG buffer and direct asyncio telemetry dispatch
 """
 
 from __future__ import annotations
@@ -9,20 +12,22 @@ from __future__ import annotations
 import asyncio
 import math
 import os
+import queue
 import threading
 import time
-from typing import Any, Callable, Coroutine, Dict, Optional
+from typing import Any, Callable, Coroutine, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
 
+from athlete_tracker import AthleteTracker, PersonDetector, detect_poses_with_wide_fallback
 from risk_engine import InjuryRiskEngine
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
-def _load_pose_tracker():
-    """Load MediaPipe Pose (supports both legacy solutions API and modern Tasks API)."""
+def _load_pose_tracker(num_poses: int = 5):
+    """Load MediaPipe Pose (supports multi-pose Tasks API and legacy solutions fallback)."""
     try:
         import mediapipe as mp
 
@@ -44,11 +49,14 @@ def _load_pose_tracker():
             raise FileNotFoundError(f"Missing pose model at {model_file}")
 
         class PoseLandmarkerWrapper:
-            def __init__(self, model_path: str):
+            def __init__(self, model_path: str, max_poses: int):
                 base_options = mp_python.BaseOptions(model_asset_path=model_path)
                 options = vision.PoseLandmarkerOptions(
                     base_options=base_options,
                     running_mode=vision.RunningMode.IMAGE,
+                    num_poses=max_poses,
+                    min_pose_detection_confidence=0.35,
+                    min_pose_presence_confidence=0.35,
                 )
                 self.detector = vision.PoseLandmarker.create_from_options(options)
 
@@ -61,18 +69,20 @@ def _load_pose_tracker():
                         self.landmark = lms
 
                 class _Res:
-                    def __init__(self, pl):
+                    def __init__(self, pl, all_pl):
                         self.pose_landmarks = pl
+                        self.all_pose_landmarks = all_pl
 
                 if result.pose_landmarks and len(result.pose_landmarks) > 0:
-                    return _Res(_List(result.pose_landmarks[0]))
-                return _Res(None)
+                    all_lists = [_List(lms) for lms in result.pose_landmarks]
+                    return _Res(all_lists[0], all_lists)
+                return _Res(None, [])
 
             def close(self):
                 if hasattr(self.detector, "close"):
                     self.detector.close()
 
-        return PoseLandmarkerWrapper(model_file), "tasks"
+        return PoseLandmarkerWrapper(model_file, num_poses), "tasks"
     except Exception as exc:
         print(f"[VideoWorker] MediaPipe unavailable ({exc}); simulation mode only.")
         return None, "none"
@@ -123,6 +133,83 @@ def check_jersey_color(
     return pct >= 5.0
 
 
+class MultiPlayerTracker:
+    """Maintains persistent track IDs and dedicated InjuryRiskEngine instances per athlete."""
+
+    def __init__(self, max_dist: float = 0.16, max_missed: int = 15):
+        self.max_dist = max_dist
+        self.max_missed = max_missed
+        self.next_id = 1
+        self.tracks: Dict[int, Dict[str, Any]] = {}
+
+    def reset(self) -> None:
+        self.tracks.clear()
+        self.next_id = 1
+
+    @staticmethod
+    def _pose_centroid(landmarks: Any) -> Tuple[float, float]:
+        hx = (float(landmarks[23].x) + float(landmarks[24].x)) / 2.0
+        hy = (float(landmarks[23].y) + float(landmarks[24].y)) / 2.0
+        return hx, hy
+
+    def update(self, poses: List[Any], scene_cut: bool = False) -> List[Tuple[int, Any, InjuryRiskEngine]]:
+        if scene_cut:
+            self.reset()
+
+        if not poses:
+            for tid in list(self.tracks.keys()):
+                self.tracks[tid]["missed"] += 1
+                if self.tracks[tid]["missed"] > self.max_missed:
+                    del self.tracks[tid]
+            return []
+
+        centroids = [self._pose_centroid(p.landmark) for p in poses]
+        assigned_tracks: Dict[int, int] = {}
+        used_track_ids = set()
+
+        # Greedy nearest-neighbor matching (sufficient for <= 5 poses per frame)
+        pairs: List[Tuple[float, int, int]] = []
+        for p_idx, (cx, cy) in enumerate(centroids):
+            for tid, tdata in self.tracks.items():
+                tx, ty = tdata["centroid"]
+                dist = math.hypot(cx - tx, cy - ty)
+                if dist <= self.max_dist:
+                    pairs.append((dist, p_idx, tid))
+        pairs.sort(key=lambda x: x[0])
+
+        for _, p_idx, tid in pairs:
+            if p_idx in assigned_tracks or tid in used_track_ids:
+                continue
+            assigned_tracks[p_idx] = tid
+            used_track_ids.add(tid)
+
+        # Age unmatched tracks
+        for tid in list(self.tracks.keys()):
+            if tid not in used_track_ids:
+                self.tracks[tid]["missed"] += 1
+                if self.tracks[tid]["missed"] > self.max_missed:
+                    del self.tracks[tid]
+
+        results: List[Tuple[int, Any, InjuryRiskEngine]] = []
+        for p_idx, pose_obj in enumerate(poses):
+            cx, cy = centroids[p_idx]
+            if p_idx in assigned_tracks:
+                tid = assigned_tracks[p_idx]
+                self.tracks[tid]["centroid"] = (cx, cy)
+                self.tracks[tid]["missed"] = 0
+            else:
+                tid = self.next_id
+                self.next_id += 1
+                self.tracks[tid] = {
+                    "centroid": (cx, cy),
+                    "missed": 0,
+                    "engine": InjuryRiskEngine(),
+                }
+            results.append((tid, pose_obj.landmark, self.tracks[tid]["engine"]))
+
+        return results
+
+
 def draw_hud_overlay(
     frame: np.ndarray,
     landmarks: Any,
@@ -132,8 +219,19 @@ def draw_hud_overlay(
     fps: float,
     latency_ms: float,
     is_locked: bool = False,
+    secondary_poses: Optional[List[Tuple[int, Any]]] = None,
 ) -> None:
-    """Draws real-time biomechanical skeleton, joint highlights, and HUD telemetry."""
+    """Draws real-time biomechanical skeleton, joint highlights, secondary tracks, and HUD telemetry."""
+    if secondary_poses:
+        for tid, sec_lms in secondary_poses:
+            sxs = [lm.x * width for lm in sec_lms if getattr(lm, "visibility", 0.9) > 0.4]
+            sys_ = [lm.y * height for lm in sec_lms if getattr(lm, "visibility", 0.9) > 0.4]
+            if sxs and sys_:
+                sx1, sx2 = max(2, int(min(sxs)) - 8), min(width - 2, int(max(sxs)) + 8)
+                sy1, sy2 = max(68, int(min(sys_)) - 12), min(height - 2, int(max(sys_)) + 8)
+                cv2.rectangle(frame, (sx1, sy1), (sx2, sy2), (148, 163, 184), 1)
+                cv2.putText(frame, f"ID:{tid}", (sx1 + 2, max(80, sy1 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (203, 213, 225), 1)
+
     f = analysis["features"]
     status = analysis["status"]
     risk_pct = int(analysis["risk_score"] * 100)
@@ -176,7 +274,6 @@ def draw_hud_overlay(
             cv2.circle(frame, (cx, cy), 5, pt_color, -1)
             cv2.circle(frame, (cx, cy), 7, (15, 23, 42), 1)
 
-    # Bounding Box + Real Calibrated Speed Tag
     xs = [lm.x * width for lm in landmarks if getattr(lm, "visibility", 0.9) > 0.4]
     ys = [lm.y * height for lm in landmarks if getattr(lm, "visibility", 0.9) > 0.4]
     if xs and ys:
@@ -193,16 +290,18 @@ def draw_hud_overlay(
             cv2.FONT_HERSHEY_SIMPLEX, 0.40, (0, 0, 0) if status not in ("CRITICAL", "HIGH RISK") else (255, 255, 255), 1, cv2.LINE_AA
         )
 
-    # Top HUD Banner
     if is_locked:
         banner_color = (30, 30, 220)
         title = f"SAFETY: BLESSE ({status}) - LOCK ACTIF | RISQUE {risk_pct}%"
     elif status in ("CRITICAL", "HIGH RISK"):
         banner_color = (20, 40, 210)
         title = f"SAFETY: ALERTE {status} - RISQUE {risk_pct}%"
-    elif status == "WARNING":
+    elif status in ("OBSERVE", "WARNING"):
         banner_color = (11, 140, 217)
         title = f"SAFETY: VIGILANCE ({status}) - RISQUE {risk_pct}%"
+    elif status == "INSUFFICIENT_EVIDENCE":
+        banner_color = (71, 85, 105)
+        title = "SAFETY: VISIBILITE INSUFFISANTE"
     else:
         banner_color = (16, 145, 75)
         title = f"SAFETY: SURVEILLANCE EN DIRECT - RISQUE {risk_pct}%"
@@ -237,9 +336,22 @@ class VideoAnalysisWorker:
         self._frame_seq: int = 0
         self._fps: float = 0.0
         self._latency_ms: float = 0.0
+        self._frame_index: int = 0
+        self._total_frames: int = 0
+        self._pass_count: int = 0
+        self._max_passes: int = 1
+        self._completed: bool = False
         self._current_source: str = ""
         self._current_player_id: str = ""
-        self._pose_tracker, self._pose_backend = _load_pose_tracker()
+        self._pose_tracker = None
+        self._pose_backend: str = "lazy"
+        self._person_detector: Optional[PersonDetector] = None
+
+    def _ensure_models_loaded(self) -> None:
+        if self._pose_tracker is None and self._pose_backend == "lazy":
+            self._pose_tracker, self._pose_backend = _load_pose_tracker(num_poses=5)
+        if self._person_detector is None:
+            self._person_detector = PersonDetector()
 
     @property
     def is_running(self) -> bool:
@@ -247,6 +359,11 @@ class VideoAnalysisWorker:
 
     @property
     def stats(self) -> Dict[str, Any]:
+        progress_pct = (
+            round(min(100.0, (self._frame_index / self._total_frames) * 100.0), 1)
+            if self._total_frames > 0
+            else 0.0
+        )
         return {
             "running": self.is_running,
             "fps": round(self._fps, 1),
@@ -254,6 +371,12 @@ class VideoAnalysisWorker:
             "source": self._current_source,
             "player_id": self._current_player_id,
             "pose_backend": self._pose_backend,
+            "frame_index": self._frame_index,
+            "total_frames": self._total_frames,
+            "progress_pct": progress_pct,
+            "pass_count": self._pass_count,
+            "max_passes": self._max_passes,
+            "completed": self._completed,
         }
 
     def get_latest_jpeg(self) -> Optional[bytes]:
@@ -299,6 +422,9 @@ class VideoAnalysisWorker:
             self._latest_jpeg = None
             self._fps = 0.0
             self._latency_ms = 0.0
+
+            if not simulate:
+                self._ensure_models_loaded()
 
             self._thread = threading.Thread(
                 target=self._run_loop,
@@ -353,6 +479,30 @@ class VideoAnalysisWorker:
             return candidate
         return source
 
+    def _start_live_capture_thread(self, cap: cv2.VideoCapture) -> Tuple[queue.Queue, threading.Event]:
+        """Producer thread for live camera/RTSP sources using drop-oldest queue(maxsize=2)."""
+        frame_q: queue.Queue = queue.Queue(maxsize=2)
+        cap_done = threading.Event()
+
+        def _reader():
+            try:
+                while not self._stop_event.is_set():
+                    ret, frm = cap.read()
+                    if not ret:
+                        break
+                    if frame_q.full():
+                        try:
+                            frame_q.get_nowait()
+                        except queue.Empty:
+                            pass
+                    frame_q.put(frm)
+            finally:
+                cap_done.set()
+
+        t = threading.Thread(target=_reader, daemon=True)
+        t.start()
+        return frame_q, cap_done
+
     def _run_loop(
         self,
         source: str,
@@ -368,9 +518,8 @@ class VideoAnalysisWorker:
         on_report: Callable[[Dict[str, Any]], Coroutine[Any, Any, None]],
         on_complete: Callable[[], Coroutine[Any, Any, None]],
     ) -> None:
-        engine = InjuryRiskEngine()
         if simulate:
-            self._run_simulation(engine, player_id, player_name, player_number, player_position, medical_profile, loop, on_report)
+            self._run_simulation(InjuryRiskEngine(), player_id, player_name, player_number, player_position, medical_profile, loop, on_report)
             self._running = False
             return
 
@@ -381,19 +530,27 @@ class VideoAnalysisWorker:
                 raise ValueError(f"Impossible d'ouvrir la source video: {source}")
         except Exception as exc:
             print(f"[VideoWorker] Source error ({exc}), falling back to simulation.")
-            self._run_simulation(engine, player_id, player_name, player_number, player_position, medical_profile, loop, on_report)
+            self._run_simulation(InjuryRiskEngine(), player_id, player_name, player_number, player_position, medical_profile, loop, on_report)
             self._running = False
             return
+
+        is_live_stream = isinstance(resolved, int) or str(resolved).startswith(("rtsp://", "http://", "https://"))
+        frame_q, cap_done = (self._start_live_capture_thread(cap) if is_live_stream else (None, None))
 
         src_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
         if src_fps <= 1 or src_fps > 120:
             src_fps = 30.0
         frame_interval = 1.0 / min(src_fps, 30.0)
 
-        injury_frozen_until = 0.0
-        injury_cooldown_until = 0.0
-        frozen_analysis: Optional[Dict[str, Any]] = None
-        frozen_frame: Optional[np.ndarray] = None
+        tracker = AthleteTracker()
+        prev_gray: Optional[np.ndarray] = None
+        frame_counter = 0
+        self._total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0) if not is_live_stream else 0
+        self._frame_index = 0
+        self._pass_count = 1
+        self._max_passes = 2 if loop_video else 1
+        self._completed = False
+        best_snapshot_risk = 0.0
         static_dir = os.path.join(BASE_DIR, "static")
         os.makedirs(static_dir, exist_ok=True)
         last_telemetry_sent = 0.0
@@ -403,42 +560,44 @@ class VideoAnalysisWorker:
                 t0 = time.perf_counter()
                 now = time.time()
 
-                if now < injury_frozen_until and frozen_frame is not None:
-                    self._set_latest_frame(frozen_frame)
-                    if frozen_analysis and (now - last_telemetry_sent) >= 0.4:
-                        fa = frozen_analysis
-                        self._emit_async(loop, lambda fa=fa: on_report(fa))
-                        last_telemetry_sent = now
-                    time.sleep(0.033)
-                    continue
-                elif frozen_analysis is not None:
-                    frozen_analysis = None
-                    frozen_frame = None
-                    injury_cooldown_until = now + 4.0
-
-                ret, frame = cap.read()
-                if not ret:
-                    if loop_video and not str(resolved).isdigit():
-                        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                        engine.reset()
+                if is_live_stream and frame_q is not None:
+                    try:
+                        frame = frame_q.get(timeout=0.25)
+                    except queue.Empty:
+                        if cap_done is not None and cap_done.is_set():
+                            break
                         continue
-                    break
+                else:
+                    ret, frame = cap.read()
+                    if not ret:
+                        if loop_video and not str(resolved).isdigit() and self._pass_count < self._max_passes:
+                            self._pass_count += 1
+                            self._frame_index = 0
+                            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                            tracker.reset()
+                            prev_gray = None
+                            continue
+                        self._completed = True
+                        break
+
+                self._frame_index += 1
 
                 h, w, _ = frame.shape
-                if w > 640:
-                    frame_resized = cv2.resize(frame, (640, int(h * (640 / w))))
-                    h, w, _ = frame_resized.shape
-                else:
-                    frame_resized = frame
+                frame_resized = cv2.resize(frame, (640, int(h * (640 / w)))) if w > 640 else frame
+                h, w, _ = frame_resized.shape
 
-                # Run MediaPipe inference on 384px width for high-speed FPS while keeping 640px HUD
-                infer_w = 384
-                if w > infer_w:
-                    infer_frame = cv2.resize(frame_resized, (infer_w, int(h * (infer_w / w))))
-                else:
-                    infer_frame = frame_resized
-                rgb = cv2.cvtColor(infer_frame, cv2.COLOR_BGR2RGB)
-                results = self._pose_tracker.process(rgb)
+                # Scene-cut detection (downsampled 160x90 grayscale diff)
+                small_gray = cv2.cvtColor(cv2.resize(frame_resized, (160, 90)), cv2.COLOR_BGR2GRAY)
+                scene_cut = False
+                if prev_gray is not None:
+                    if float(np.mean(cv2.absdiff(small_gray, prev_gray))) > 28.0:
+                        scene_cut = True
+                prev_gray = small_gray
+
+                frame_counter += 1
+                all_poses, _ = detect_poses_with_wide_fallback(
+                    frame, self._pose_tracker, self._person_detector, infer_width=512, max_crops=4
+                )
                 frame_draw = frame_resized.copy()
 
                 infer_ms = (time.perf_counter() - t0) * 1000.0
@@ -446,45 +605,69 @@ class VideoAnalysisWorker:
                 self._fps = 1000.0 / max(infer_ms, 1.0)
                 display_fps = min(self._fps, 30.0)
 
-                if results.pose_landmarks and check_jersey_color(frame_resized, results.pose_landmarks.landmark, w, h, target_color):
-                    analysis = engine.process_landmarks(
-                        results.pose_landmarks.landmark,
-                        w,
-                        h,
+                tracked = tracker.update(all_poses, scene_cut=scene_cut)
+                # Prefer jersey-matching athletes when visible, but keep confirmed tracks during falls/occlusion
+                matched_tracked = [
+                    ti for ti in tracked
+                    if check_jersey_color(frame_resized, ti["landmarks"], w, h, target_color)
+                ]
+                eval_pool = matched_tracked if matched_tracked else tracked
+
+                candidates: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+                for t_item in eval_pool:
+                    lms = t_item["landmarks"]
+                    eng = t_item["engine"]
+                    an = eng.process_landmarks(
+                        lms, w, h,
                         player_id=player_id,
                         player_name=player_name,
                         player_number=player_number,
                         player_position=player_position,
                         medical_profile=medical_profile,
                         dt_override=frame_interval,
+                        scene_cut=scene_cut,
                     )
+                    ev = tracker.build_evidence_record(t_item, an, timestamp_s=frame_counter / src_fps)
+                    an["evidence"] = ev
+                    an["track_id"] = ev["track_id"]
+                    if an["status"] in ("CRITICAL", "HIGH RISK") and ev["identity_status"] == "ATHLETE_IDENTITY_UNCERTAIN":
+                        an["status"] = "ATHLETE_IDENTITY_UNCERTAIN"
+                    candidates.append((t_item, an))
+
+                if candidates:
+                    # Select primary athlete: highest kinematic risk (tie-break by tracking & pose confidence)
+                    primary_item, analysis = max(
+                        candidates,
+                        key=lambda c: (
+                            c[1].get("kinematic_risk_score", 0.0),
+                            c[0].get("tracking_confidence", 0.0),
+                            c[1].get("pose_confidence", 0.0),
+                        ),
+                    )
+                    primary_tid = primary_item["track_id"]
+                    primary_lms = primary_item["landmarks"]
+                    secondary_poses = [(ti["track_id"], ti["landmarks"]) for ti, _ in candidates if ti["track_id"] != primary_tid]
                     analysis["fps"] = round(display_fps, 1)
                     analysis["latency_ms"] = round(infer_ms, 1)
+                    analysis["active_tracks"] = len(tracked)
 
-                    if analysis["status"] in ("CRITICAL", "HIGH RISK") and now > injury_cooldown_until:
-                        frame_frozen = frame_resized.copy()
+                    if analysis["status"] in ("CRITICAL", "HIGH RISK") and analysis["risk_score"] >= best_snapshot_risk:
+                        best_snapshot_risk = analysis["risk_score"]
+                        frame_snap = frame_resized.copy()
                         draw_hud_overlay(
-                            frame_frozen, results.pose_landmarks.landmark, w, h,
-                            analysis, display_fps, infer_ms, is_locked=True
+                            frame_snap, primary_lms, w, h,
+                            analysis, display_fps, infer_ms, is_locked=False, secondary_poses=secondary_poses
                         )
                         img_path = os.path.join(static_dir, f"injury_{player_id}.jpg")
-                        cv2.imwrite(img_path, frame_frozen)
-                        frozen_frame = frame_frozen
-                        frozen_analysis = analysis
-                        injury_frozen_until = now + 2.5
-                        self._set_latest_frame(frame_frozen)
-                        an = analysis
-                        self._emit_async(loop, lambda an=an: on_report(an))
-                        last_telemetry_sent = now
-                        continue
+                        cv2.imwrite(img_path, frame_snap)
 
                     draw_hud_overlay(
-                        frame_draw, results.pose_landmarks.landmark, w, h,
-                        analysis, display_fps, infer_ms, is_locked=False
+                        frame_draw, primary_lms, w, h,
+                        analysis, display_fps, infer_ms, is_locked=False, secondary_poses=secondary_poses
                     )
-                    if (now - last_telemetry_sent) >= 0.12:
-                        an = analysis
-                        self._emit_async(loop, lambda an=an: on_report(an))
+                    if (now - last_telemetry_sent) >= 0.12 or analysis["status"] in ("CRITICAL", "HIGH RISK"):
+                        an_copy = analysis
+                        self._emit_async(loop, lambda an=an_copy: on_report(an))
                         last_telemetry_sent = now
                 else:
                     cv2.rectangle(frame_draw, (0, 0), (w, 46), (30, 41, 59), -1)
@@ -497,7 +680,7 @@ class VideoAnalysisWorker:
                 self._set_latest_frame(frame_draw)
                 elapsed = time.perf_counter() - t0
                 sleep_for = frame_interval - elapsed
-                if sleep_for > 0:
+                if sleep_for > 0 and not is_live_stream:
                     time.sleep(sleep_for)
         finally:
             cap.release()

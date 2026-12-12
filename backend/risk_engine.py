@@ -1,11 +1,13 @@
 """
-Biomechanical Injury Risk Engine (v2.0)
+Biomechanical Injury Risk Engine (v3.0)
 Pure Python + NumPy kinematic analysis with:
-- EMA (Exponential Moving Average) landmark/angle smoothing
-- Visibility gating for occluded joints
-- Consecutive-frame persistence filtering to suppress false positives
+- EMA (Exponential Moving Average) landmark & angle smoothing
+- Visibility & pose-confidence gating ("INSUFFICIENT_EVIDENCE" when occluded)
+- Scene-cut & tracker-jump protection (prevents 11.5 m/s & false fall spikes)
+- Consecutive-frame persistence filtering across all dynamic rules (including shoulder guarding)
 - Calibrated normalized velocity (m/s) based on athlete body height
-- Explainable risk score breakdown
+- Knee valgus / collapse check distinguishing normal sprinting flexion from true instability
+- Separation of pure kinematic risk score from contextual medical history
 """
 
 from __future__ import annotations
@@ -39,21 +41,23 @@ def calculate_angle(a: Tuple[float, float], b: Tuple[float, float], c: Tuple[flo
 class EngineConfig:
     ema_alpha: float = 0.45
     min_visibility: float = 0.50
+    min_pose_confidence: float = 0.45
     assumed_athlete_height_m: float = 1.78
-    knee_warning_angle: float = 100.0
-    knee_critical_angle: float = 75.0
+    knee_warning_angle: float = 95.0
+    knee_critical_angle: float = 68.0
     limp_asymmetry_threshold: float = 0.55
-    sudden_stop_high_speed: float = 2.6  # m/s
+    sudden_stop_high_speed: float = 2.8  # m/s
     sudden_stop_low_speed: float = 0.5   # m/s
-    shoulder_tilt_threshold: float = 0.068
+    shoulder_tilt_threshold: float = 0.075
     imbalance_threshold: float = 0.14
+    max_frame_hip_jump: float = 0.18     # Normalized jump indicating scene cut / ID switch
     persistence_frames: int = 4
     enable_smoothing: bool = True
     enable_persistence: bool = True
 
 
 class InjuryRiskEngine:
-    """Real-time biomechanical motion analyzer with anti-jitter filtering and explainable scoring."""
+    """Real-time biomechanical motion analyzer with anti-jitter filtering, scene-cut protection, and explainable scoring."""
 
     TARGET_LANDMARKS: Dict[str, int] = {
         "L_shoulder": 11, "R_shoulder": 12,
@@ -64,6 +68,10 @@ class InjuryRiskEngine:
         "L_ankle": 27, "R_ankle": 28,
         "L_foot_index": 31, "R_foot_index": 32,
     }
+
+    CORE_VISIBILITY_KEYS: Tuple[str, ...] = (
+        "L_shoulder", "R_shoulder", "L_hip", "R_hip", "L_knee", "R_knee", "L_ankle", "R_ankle"
+    )
 
     def __init__(self, config: Optional[EngineConfig] = None):
         self.config = config or EngineConfig()
@@ -84,10 +92,24 @@ class InjuryRiskEngine:
             "fall": 0,
             "unstable_knee": 0,
             "shoulder": 0,
+            "shoulder_guarding": 0,
             "imbalance": 0,
             "fatigue": 0,
         }
         self.last_time: float = time.time()
+
+    def reset_kinematics_on_cut(self) -> None:
+        """Reset temporal velocity/position buffers on camera scene cut or tracker re-acquisition."""
+        self.hip_y_history.clear()
+        self.speed_history.clear()
+        self.left_ankle_speed_history.clear()
+        self.right_ankle_speed_history.clear()
+        self.imbalance_history.clear()
+        self.last_positions.clear()
+        self.smoothed_landmarks.clear()
+        self.smoothed_angles.clear()
+        for k in self.anomaly_streaks:
+            self.anomaly_streaks[k] = 0
 
     def _smooth_point(self, name: str, x: float, y: float, z: float, vis: float) -> Dict[str, float]:
         if not self.config.enable_smoothing or name not in self.smoothed_landmarks:
@@ -95,7 +117,6 @@ class InjuryRiskEngine:
         else:
             prev = self.smoothed_landmarks[name]
             alpha = self.config.ema_alpha
-            # If joint visibility drops, trust previous smoothed position more
             if vis < self.config.min_visibility:
                 alpha = 0.15
             pt = {
@@ -138,12 +159,25 @@ class InjuryRiskEngine:
         player_position: str = "Midfielder",
         medical_profile: Optional[Dict[str, Any]] = None,
         dt_override: Optional[float] = None,
+        scene_cut: bool = False,
     ) -> Dict[str, Any]:
+        if scene_cut:
+            self.reset_kinematics_on_cut()
+
         current_time = time.time()
         dt = dt_override if dt_override is not None else (current_time - self.last_time)
         if dt <= 0.001 or dt > 0.5:
-            dt = 0.033  # ~30 FPS fallback
+            dt = 0.033
         self.last_time = current_time
+
+        # Check raw horizontal hip jump before smoothing to detect unannounced scene cuts / ID switches
+        # (Vertical-only drops with small horizontal shift can be genuine rapid falls)
+        raw_hip_x = (float(landmarks[23].x) + float(landmarks[24].x)) / 2.0
+        raw_hip_y = (float(landmarks[23].y) + float(landmarks[24].y)) / 2.0
+        if "hip_center" in self.last_positions:
+            prev_hx, prev_hy = self.last_positions["hip_center"]
+            if abs(raw_hip_x - prev_hx) > self.config.max_frame_hip_jump:
+                self.reset_kinematics_on_cut()
 
         pts: Dict[str, Dict[str, float]] = {}
         for name, idx in self.TARGET_LANDMARKS.items():
@@ -151,11 +185,43 @@ class InjuryRiskEngine:
             vis = float(getattr(lm, "visibility", 0.95))
             pts[name] = self._smooth_point(name, float(lm.x), float(lm.y), float(getattr(lm, "z", 0.0)), vis)
 
+        pose_confidence = float(np.mean([pts[k]["vis"] for k in self.CORE_VISIBILITY_KEYS]))
+        if pose_confidence < self.config.min_pose_confidence:
+            return {
+                "player_id": player_id,
+                "player_name": player_name,
+                "player_number": player_number,
+                "player_position": player_position,
+                "timestamp": datetime.utcnow().isoformat() + "Z",
+                "risk_score": 0.0,
+                "kinematic_risk_score": 0.0,
+                "status": "INSUFFICIENT_EVIDENCE",
+                "pose_confidence": round(pose_confidence, 3),
+                "medical_matches": [],
+                "risk_breakdown": [
+                    {"factor": "Visibilité anatomique insuffisante", "points": 0.0, "category": "quality"}
+                ],
+                "features": {
+                    "knee_angle_left": 180.0,
+                    "knee_angle_right": 180.0,
+                    "ankle_angle_left": 180.0,
+                    "ankle_angle_right": 180.0,
+                    "speed": 0.0,
+                    "imbalance": 0.0,
+                    "asymmetry_index": 0.0,
+                    "limp_detected": False,
+                    "sudden_stop_detected": False,
+                    "fall_detected": False,
+                    "unstable_knee_detected": False,
+                    "shoulder_tilt_detected": False,
+                    "shoulder_guarding_detected": False,
+                },
+            }
+
         # Estimate athlete apparent height in normalized image coordinates (shoulder -> ankle)
         l_body_h = abs(pts["L_shoulder"]["y"] - pts["L_ankle"]["y"])
         r_body_h = abs(pts["R_shoulder"]["y"] - pts["R_ankle"]["y"])
         apparent_torso_leg_norm = max(0.18, (l_body_h + r_body_h) / 2.0)
-        # Shoulder-to-ankle is roughly 82% of full standing height
         meters_per_norm_unit = (self.config.assumed_athlete_height_m * 0.82) / apparent_torso_leg_norm
 
         # --- FEATURE 1: Joint Angles (with visibility gating) ---
@@ -197,12 +263,10 @@ class InjuryRiskEngine:
             prev_x, prev_y = self.last_positions["hip_center"]
             dist_norm = math.hypot(hip_center_x - prev_x, hip_center_y - prev_y)
             raw_speed_mps = (dist_norm * meters_per_norm_unit) / dt
-            # Clamp unreal camera-cut spikes (> 12 m/s sprint world record ~10.4 m/s)
             speed_mps = min(11.5, raw_speed_mps)
         self.last_positions["hip_center"] = (hip_center_x, hip_center_y)
         self.speed_history.append(speed_mps)
 
-        # Left/Right Ankle speeds (m/s) for stride asymmetry
         ankle_speed_l = 0.0
         if "L_ankle" in self.last_positions:
             prev_lx, prev_ly = self.last_positions["L_ankle"]
@@ -261,7 +325,7 @@ class InjuryRiskEngine:
                 raw_fall = True
         fall_detected = self._gate_persistence("fall", raw_fall, min_frames=2)
 
-        # 4. Unstable Knee Angle / Valgus Collapse
+        # 4. Unstable Knee / Collapse (distinguishes normal running flexion from collapse/valgus)
         raw_unstable_knee = False
         left_valid = knee_l_vis >= self.config.min_visibility
         right_valid = knee_r_vis >= self.config.min_visibility
@@ -271,19 +335,32 @@ class InjuryRiskEngine:
         if right_valid:
             min_valid_knee = min(min_valid_knee, knee_angle_r)
 
+        # Check medial knee deviation (2D valgus proxy) relative to hip-ankle x-midpoint
+        valgus_indicator = False
+        if left_valid and right_valid:
+            hip_width = max(0.03, abs(pts["L_hip"]["x"] - pts["R_hip"]["x"]))
+            l_mid_x = (pts["L_hip"]["x"] + pts["L_ankle"]["x"]) / 2.0
+            r_mid_x = (pts["R_hip"]["x"] + pts["R_ankle"]["x"]) / 2.0
+            l_dev = abs(pts["L_knee"]["x"] - l_mid_x) / hip_width
+            r_dev = abs(pts["R_knee"]["x"] - r_mid_x) / hip_width
+            if max(l_dev, r_dev) > 0.95 and min_valid_knee < self.config.knee_warning_angle:
+                valgus_indicator = True
+
         if min_valid_knee < self.config.knee_warning_angle:
             if (
                 min_valid_knee < self.config.knee_critical_angle
+                or valgus_indicator
                 or imbalance > self.config.imbalance_threshold
             ):
                 raw_unstable_knee = True
         unstable_knee_detected = self._gate_persistence("unstable_knee", raw_unstable_knee, min_frames=4)
 
-        # 5. Shoulder Tilt & Guarding
+        # 5. Shoulder Tilt & Guarding (both gated by persistence)
         shoulder_vis = min(pts["L_shoulder"]["vis"], pts["R_shoulder"]["vis"])
         raw_shoulder_tilt = shoulder_vis >= self.config.min_visibility and shoulder_diff > self.config.shoulder_tilt_threshold
         shoulder_tilt_detected = self._gate_persistence("shoulder", raw_shoulder_tilt, min_frames=5)
 
+        wrist_vis = min(pts["L_wrist"]["vis"], pts["R_wrist"]["vis"])
         dist_l_l = math.hypot(pts["L_wrist"]["x"] - pts["L_shoulder"]["x"], pts["L_wrist"]["y"] - pts["L_shoulder"]["y"])
         dist_r_r = math.hypot(pts["R_wrist"]["x"] - pts["R_shoulder"]["x"], pts["R_wrist"]["y"] - pts["R_shoulder"]["y"])
         dist_l_r = math.hypot(pts["L_wrist"]["x"] - pts["R_shoulder"]["x"], pts["L_wrist"]["y"] - pts["R_shoulder"]["y"])
@@ -291,40 +368,50 @@ class InjuryRiskEngine:
 
         l_guarding = dist_l_l < 0.20 or dist_l_r < 0.22
         r_guarding = dist_r_r < 0.20 or dist_r_l < 0.22
-        shoulder_guarding_detected = (
-            (l_guarding and not r_guarding and dist_r_r > 0.25)
-            or (r_guarding and not l_guarding and dist_l_l > 0.25)
+        raw_shoulder_guarding = (
+            wrist_vis >= self.config.min_visibility
+            and (
+                (l_guarding and not r_guarding and dist_r_r > 0.25)
+                or (r_guarding and not l_guarding and dist_l_l > 0.25)
+            )
         )
+        shoulder_guarding_detected = self._gate_persistence("shoulder_guarding", raw_shoulder_guarding, min_frames=5)
 
         # 6. Repeated Imbalance
-        repeated_imbalance_detected = False
+        raw_repeated_imbalance = False
         if len(self.imbalance_history) >= 15:
-            high_imb_count = sum(1 for imb in self.imbalance_history if imb > 0.08)
-            if high_imb_count > 5:
-                repeated_imbalance_detected = True
+            high_imb_count = sum(1 for imb in self.imbalance_history if imb > 0.10)
+            if high_imb_count > 6:
+                raw_repeated_imbalance = True
+        repeated_imbalance_detected = self._gate_persistence("imbalance", raw_repeated_imbalance, min_frames=3)
 
         # 7. Fatigue Trend
-        fatigue_trend_detected = False
+        raw_fatigue_trend = False
         if len(self.speed_history) >= 20:
             s_list = list(self.speed_history)
             first_half = float(np.mean(s_list[:10]))
             second_half = float(np.mean(s_list[10:]))
-            if first_half > 2.0 and second_half < (first_half * 0.55):
-                fatigue_trend_detected = True
+            if first_half > 2.2 and second_half < (first_half * 0.55):
+                raw_fatigue_trend = True
+        fatigue_trend_detected = self._gate_persistence("fatigue", raw_fatigue_trend, min_frames=4)
 
-        # --- EXPLAINABLE RISK SCORING ---
+        # --- EXPLAINABLE RISK SCORING (Kinematic vs Contextual History) ---
         medical_profile = medical_profile or {}
         prev_injuries = medical_profile.get("previous_injuries", [])
         surgeries = medical_profile.get("surgeries", [])
         repeated_hist = bool(medical_profile.get("repeated_injury_history", False))
 
-        risk_score = 0.0
+        kinematic_score = 0.0
+        history_score = 0.0
         risk_breakdown: List[Dict[str, Any]] = []
         medical_matches: List[str] = []
 
         def add_factor(label: str, pts_val: float, category: str = "kinematic") -> None:
-            nonlocal risk_score
-            risk_score += pts_val
+            nonlocal kinematic_score, history_score
+            if category == "history":
+                history_score += pts_val
+            else:
+                kinematic_score += pts_val
             risk_breakdown.append({"factor": label, "points": round(pts_val, 2), "category": category})
 
         if fall_detected:
@@ -338,70 +425,65 @@ class InjuryRiskEngine:
         if shoulder_tilt_detected or shoulder_guarding_detected:
             add_factor("Protection / Déséquilibre de l'épaule", 0.20)
         if repeated_imbalance_detected:
-            add_factor("Déséquilibre postural répété", 0.25)
+            add_factor("Déséquilibre postural répété", 0.20)
         if fatigue_trend_detected:
             add_factor("Baisse de régime / Fatigue musculaire", 0.15)
 
-        # Medical History Cross-Matching
-        history_risk = 0.0
-        if shoulder_tilt_detected or shoulder_guarding_detected:
-            if "shoulder_instability" in prev_injuries or "shoulder_dislocation" in prev_injuries:
-                history_risk += 0.30
-                medical_matches.append("Antécédent de blessure à l'épaule")
-                add_factor("Historique : Blessure épaule", 0.30, "history")
-            if "shoulder_surgery" in surgeries:
-                history_risk += 0.40
-                medical_matches.append("Antécédent de chirurgie de l'épaule")
-                add_factor("Historique : Chirurgie épaule", 0.40, "history")
+        # Contextual Medical History Cross-Matching (bounded modifier, only when kinematic anomaly exists)
+        if kinematic_score > 0.0:
+            if shoulder_tilt_detected or shoulder_guarding_detected:
+                if "shoulder_instability" in prev_injuries or "shoulder_dislocation" in prev_injuries:
+                    medical_matches.append("Antécédent de blessure à l'épaule")
+                    add_factor("Contexte : Antécédent épaule", 0.15, "history")
+                if "shoulder_surgery" in surgeries:
+                    medical_matches.append("Antécédent de chirurgie de l'épaule")
+                    add_factor("Contexte : Chirurgie épaule", 0.15, "history")
 
-        if unstable_knee_detected or limp_detected:
-            if "acl_tear" in prev_injuries:
-                history_risk += 0.35
-                medical_matches.append("Antécédent de rupture du LCA")
-                add_factor("Historique : Rupture LCA", 0.35, "history")
-            if "knee_instability" in prev_injuries or "limping" in prev_injuries or "meniscus_tear" in prev_injuries:
-                history_risk += 0.30
-                medical_matches.append("Antécédent d'instabilité du genou")
-                add_factor("Historique : Instabilité genou/ménisque", 0.30, "history")
-            if "acl_surgery" in surgeries:
-                history_risk += 0.45
-                medical_matches.append("Antécédent de chirurgie du LCA")
-                add_factor("Historique : Chirurgie LCA", 0.45, "history")
-            if "knee_surgery" in surgeries or "meniscus_surgery" in surgeries:
-                history_risk += 0.40
-                medical_matches.append("Antécédent de chirurgie du genou")
-                add_factor("Historique : Chirurgie genou", 0.40, "history")
+            if unstable_knee_detected or limp_detected:
+                if "acl_tear" in prev_injuries:
+                    medical_matches.append("Antécédent de rupture du LCA")
+                    add_factor("Contexte : Antécédent LCA", 0.15, "history")
+                if "knee_instability" in prev_injuries or "limping" in prev_injuries or "meniscus_tear" in prev_injuries:
+                    medical_matches.append("Antécédent d'instabilité du genou")
+                    add_factor("Contexte : Instabilité genou/ménisque", 0.10, "history")
+                if "acl_surgery" in surgeries:
+                    medical_matches.append("Antécédent de chirurgie du LCA")
+                    add_factor("Contexte : Chirurgie LCA", 0.15, "history")
+                if "knee_surgery" in surgeries or "meniscus_surgery" in surgeries:
+                    medical_matches.append("Antécédent de chirurgie du genou")
+                    add_factor("Contexte : Chirurgie genou", 0.15, "history")
 
-        if limp_detected or sudden_stop_detected:
-            if any(k in prev_injuries for k in ("thigh_muscle_strain", "hamstring_strain", "hamstring_tear", "calf_strain")):
-                history_risk += 0.30
-                medical_matches.append("Antécédent de lésion musculaire (cuisse/ischios)")
-                add_factor("Historique : Lésion musculaire", 0.30, "history")
+            if limp_detected or sudden_stop_detected:
+                if any(k in prev_injuries for k in ("thigh_muscle_strain", "hamstring_strain", "hamstring_tear", "calf_strain")):
+                    medical_matches.append("Antécédent de lésion musculaire (cuisse/ischios)")
+                    add_factor("Contexte : Lésion musculaire", 0.10, "history")
 
-        if history_risk > 0 and repeated_hist:
-            medical_matches.append("Profil de blessures répétitives")
-            add_factor("Profil à récidives multiples", 0.20, "history")
+            if repeated_hist and kinematic_score >= 0.25:
+                add_factor("Contexte : Historique de blessures répétées", 0.10, "history")
 
-        risk_score = float(np.clip(risk_score, 0.0, 1.0))
+        kinematic_score = min(1.0, round(kinematic_score, 2))
+        risk_score = min(1.0, round(kinematic_score + min(0.45, history_score), 2))
 
-        if risk_score >= 0.90:
+        if risk_score >= 0.70:
             status = "CRITICAL"
-        elif risk_score >= 0.70:
+        elif risk_score >= 0.45:
             status = "HIGH RISK"
-        elif risk_score >= 0.40:
-            status = "WARNING"
+        elif risk_score >= 0.20:
+            status = "OBSERVE"
         else:
             status = "SAFE"
 
         return {
             "player_id": player_id,
             "player_name": player_name,
-            "player_number": int(player_number),
+            "player_number": player_number,
             "player_position": player_position,
-            "risk_score": round(risk_score, 2),
+            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "risk_score": risk_score,
+            "kinematic_risk_score": kinematic_score,
             "status": status,
-            "timestamp": datetime.now().strftime("%H:%M:%S"),
-            "medical_matches": medical_matches,
+            "pose_confidence": round(pose_confidence, 3),
+            "medical_matches": list(dict.fromkeys(medical_matches)),
             "risk_breakdown": risk_breakdown,
             "features": {
                 "knee_angle_left": round(knee_angle_l, 1),
