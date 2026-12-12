@@ -1,9 +1,8 @@
 "use client";
 import React from "react";
-import { AlertCircle, Trash2, ShieldAlert } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { CheckCircle2, ChevronRight, Trash2 } from "lucide-react";
 import { AlertEntry } from "../types";
+import { formatTimestampShort, getBadgeClasses, getStatusLabel, getStatusTone } from "../lib/status";
 
 interface AlertsViewProps {
   alerts: AlertEntry[];
@@ -12,92 +11,96 @@ interface AlertsViewProps {
 }
 
 export default function AlertsView({ alerts, onSelectPlayer, onClearAlert }: AlertsViewProps) {
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "OUT (INJURED)":
-      case "CRITICAL":
-        return "text-red-500 border-red-500/30 bg-red-500/10";
-      case "RED":
-        return "text-rose-400 border-rose-400/30 bg-rose-400/10";
-      default:
-        return "text-amber-500 border-amber-500/30 bg-amber-500/10";
-    }
-  };
-
   return (
-    <div className="space-y-6 select-none">
-      <div className="flex items-center justify-between pb-4 border-b border-slate-800">
+    <section aria-labelledby="alerts-heading" className="space-y-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-4 pb-4 border-b border-[var(--border-default)]">
         <div>
-          <h2 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-            Active Warning Logs
-          </h2>
-          <p className="text-xs text-slate-400">Review and acknowledge flagged incident biometrics</p>
+          <h1 id="alerts-heading" className="text-xl font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
+            Journal des alertes biomécaniques
+          </h1>
+          <p className="text-sm text-[var(--ink-secondary)] mt-1">
+            Incidents signalés pendant les analyses vidéo actives et archivées.
+          </p>
         </div>
-        <div className="px-3 py-1 bg-red-500/10 border border-red-500/20 text-red-400 rounded-full text-xs font-bold">
-          {alerts.length} Pending
-        </div>
+        <span className="text-xs font-mono tabular-nums px-2.5 py-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]">
+          {alerts.length} {alerts.length > 1 ? "alertes" : "alerte"}
+        </span>
       </div>
 
       {alerts.length === 0 ? (
-        <Card className="bg-slate-900/40 border-slate-800 border-dashed py-12 text-center text-slate-500">
-          <CardContent className="flex flex-col items-center justify-center space-y-2">
-            <div className="w-10 h-10 rounded-full bg-slate-950 flex items-center justify-center border border-slate-850">
-              <AlertCircle className="w-5 h-5 text-slate-600" />
-            </div>
-            <p className="text-xs font-semibold">No critical warnings logged</p>
-            <p className="text-[10px] text-slate-600">All biomechanical indicators normal</p>
-          </CardContent>
-        </Card>
+        <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-14 text-center">
+          <CheckCircle2 className="w-6 h-6 text-[var(--status-safe)] mx-auto mb-2.5" />
+          <p className="text-sm font-medium text-[var(--ink-primary)]">
+            Aucune alerte critique en attente
+          </p>
+          <p className="text-xs text-[var(--ink-muted)] mt-1 max-w-md mx-auto">
+            Lancez une analyse depuis l&apos;onglet Analyse vidéo pour surveiller les anomalies biomécaniques en direct.
+          </p>
+        </div>
       ) : (
-        <div className="space-y-3">
-          {alerts.map((alert) => (
-            <Card
-              key={alert.id}
-              className={`bg-slate-900/50 border-slate-800 transition-all hover:bg-slate-900/70 border-l-4 ${
-                alert.status === "OUT (INJURED)" || alert.status === "CRITICAL"
-                  ? "border-l-red-500"
-                  : "border-l-rose-500"
-              }`}
-            >
-              <CardContent className="p-4 flex items-center justify-between gap-4">
-                <div className="flex-1 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-slate-500">{alert.timestamp}</span>
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${getStatusColor(alert.status)}`}>
-                      {alert.status}
-                    </span>
-                  </div>
-                  <h4 className="font-bold text-slate-200 text-sm">
-                    {alert.player_name} (Risk Rating: {Math.round(alert.risk_score * 100)}%)
-                  </h4>
-                  <p className="text-xs text-slate-400 flex items-center gap-1">
-                    <ShieldAlert className="w-3.5 h-3.5 text-red-500/80 shrink-0" />
-                    {alert.description}
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => onSelectPlayer(alert.player_id)}
-                    className="border-slate-850 bg-slate-950/40 hover:bg-slate-800 text-xs text-sky-400 font-semibold"
-                  >
-                    Details
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => onClearAlert(alert.id)}
-                    className="h-8 px-2 hover:bg-red-500/10 text-slate-500 hover:text-red-400"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+        <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/60 text-xs font-medium text-[var(--ink-secondary)]">
+                  <th className="py-2.5 px-4">Athlète</th>
+                  <th className="py-2.5 px-4">Verdict</th>
+                  <th className="py-2.5 px-4">Risque</th>
+                  <th className="py-2.5 px-4">Observation</th>
+                  <th className="py-2.5 px-4">Horodatage</th>
+                  <th className="py-2.5 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-default)] text-sm">
+                {alerts.map((alert) => {
+                  const tone = getStatusTone(alert.status);
+                  return (
+                    <tr key={alert.id} className="hover:bg-[var(--bg-hover)] transition-colors">
+                      <td className="py-3 px-4 font-medium text-[var(--ink-primary)] whitespace-nowrap">
+                        {alert.player_name}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${getBadgeClasses(tone)}`}>
+                          {getStatusLabel(alert.status)}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs tabular-nums font-medium text-[var(--ink-primary)]">
+                        {Math.round(alert.risk_score * 100)}%
+                      </td>
+                      <td className="py-3 px-4 text-xs text-[var(--ink-secondary)] max-w-md">
+                        {alert.description}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs tabular-nums text-[var(--ink-muted)] whitespace-nowrap">
+                        {formatTimestampShort(alert.timestamp)}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onSelectPlayer(alert.player_id)}
+                            className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--ink-primary)] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            Dossier
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onClearAlert(alert.id)}
+                            aria-label={`Supprimer l'alerte de ${alert.player_name}`}
+                            className="h-8 w-8 rounded-[6px] hover:bg-[var(--status-critical-bg)] text-[var(--ink-muted)] hover:text-[var(--status-critical)] inline-flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

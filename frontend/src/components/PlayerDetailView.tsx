@@ -1,14 +1,14 @@
 "use client";
 import React, { useState, useMemo } from "react";
 import {
-  ArrowLeft, Activity, Clock, FileText, ShieldCheck, PenTool, Loader2,
-  AlertTriangle, ShieldAlert, CheckCircle2, Layers
+  ArrowLeft, CheckCircle2, Loader2, PenTool, ShieldAlert, ShieldCheck
 } from "lucide-react";
 import {
-  ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid
+  ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine
 } from "recharts";
 import { Player } from "../types";
 import { KagglePlayer } from "../app/page";
+import { formatBodyRegionFr, formatInjuryTagFr, getBadgeClasses, getEffectiveVerdict, getStatusLabel, getStatusTone } from "../lib/status";
 
 interface PlayerDetailViewProps {
   player: Player;
@@ -22,19 +22,19 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
   const [comments, setComments] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [signed, setSigned] = useState(false);
+  const [signError, setSignError] = useState("");
 
-  const history = player?.history || [];
+  const history = useMemo(() => player?.history ?? [], [player?.history]);
 
-  // Deduplicate consecutive identical status logs so we never spam 20x "SAFE 25%"
   const compactEvents = useMemo(() => {
-    const out: { timestamp: string; status: string; risk_pct: number; count: number }[] = [];
+    const out: { timestamp: string; status: string; riskPct: number; count: number }[] = [];
     for (const entry of [...history].reverse()) {
       const pct = Math.round(entry.risk_score * 100);
       const last = out[out.length - 1];
-      if (last && last.status === entry.status && Math.abs(last.risk_pct - pct) <= 5) {
+      if (last && last.status === entry.status && Math.abs(last.riskPct - pct) <= 5) {
         last.count += 1;
       } else {
-        out.push({ timestamp: entry.timestamp, status: entry.status, risk_pct: pct, count: 1 });
+        out.push({ timestamp: entry.timestamp, status: entry.status, riskPct: pct, count: 1 });
       }
       if (out.length >= 8) break;
     }
@@ -46,31 +46,13 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
       history.slice(-30).map((h, i) => ({
         idx: i + 1,
         risk: Math.round(h.risk_score * 100),
-        status: h.status,
       })),
     [history]
   );
 
   if (!player) return null;
 
-  const peakHistoryRisk = history.length > 0 ? Math.max(...history.map((h) => h.risk_score)) : 0;
-  const effectiveRisk = Math.max(player.risk_score, peakHistoryRisk);
-  const totalRiskPct = Math.round(effectiveRisk * 100);
-  const kinRiskPct = Math.round(Math.max(player.kinematic_risk_score ?? player.risk_score, peakHistoryRisk) * 100);
-
-  const historyHadCritical = history.some((h) =>
-    ["CRITICAL", "RED", "OUT (INJURED)"].includes(h.status) || h.risk_score >= 0.70
-  );
-  const historyHadHighRisk = history.some((h) =>
-    h.status === "HIGH RISK" || h.risk_score >= 0.45
-  );
-  const effectiveStatus =
-    ["CRITICAL", "RED", "OUT (INJURED)"].includes(player.status) || historyHadCritical
-      ? "CRITICAL"
-      : player.status === "HIGH RISK" || historyHadHighRisk
-      ? "HIGH RISK"
-      : player.status;
-
+  const verdict = getEffectiveVerdict(player);
   const kaggleMatch = kaggleData.find((k) => k.id === player.id);
   const ev = player.evidence;
 
@@ -90,35 +72,28 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
     shoulder_guarding_detected: false,
   };
 
-  const isCritical = effectiveStatus === "CRITICAL" || effectiveStatus === "HIGH RISK" || effectiveStatus === "RED" || effectiveStatus === "OUT (INJURED)";
-  const badgeStyle = isCritical
-    ? "bg-red-500/15 text-red-300 border-red-500/40"
-    : effectiveStatus === "OBSERVE" || effectiveStatus === "WARNING"
-    ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
-    : "bg-emerald-500/15 text-emerald-300 border-emerald-500/40";
-
-  // SVG body-map highlights synchronized with latched incident status & features
+  // Anatomical diagram highlights aligned with latched session verdict
   const shoulderAlert = f.shoulder_tilt_detected || f.shoulder_guarding_detected;
-  const kneeAlert = f.unstable_knee_detected || (isCritical && !shoulderAlert && !f.fall_detected);
+  const kneeAlert = f.unstable_knee_detected || (verdict.isCritical && !shoulderAlert && !f.fall_detected);
   const ankleAlert = f.limp_detected;
-  const hipAlert = f.fall_detected || f.imbalance > 0.14 || isCritical;
+  const hipAlert = f.fall_detected || f.imbalance > 0.14 || verdict.isCritical;
 
-  const colShoulder = shoulderAlert ? "#EF4444" : "#10B981";
-  const colHip = hipAlert ? "#F59E0B" : "#10B981";
-  const colKnee = kneeAlert ? "#EF4444" : ankleAlert ? "#F59E0B" : "#10B981";
-  const colAnkle = ankleAlert ? "#F59E0B" : "#10B981";
+  const colShoulder = shoulderAlert ? "#B91C1C" : "#15803D";
+  const colHip = hipAlert ? "#B45309" : "#15803D";
+  const colKnee = kneeAlert ? "#B91C1C" : ankleAlert ? "#B45309" : "#15803D";
+  const colAnkle = ankleAlert ? "#B45309" : "#15803D";
 
   const anomaliesList: string[] = [];
   if (f.fall_detected) anomaliesList.push("chute / perte d'équilibre");
-  if (f.unstable_knee_detected) anomaliesList.push("instabilité / flexion critique du genou");
+  if (kneeAlert) anomaliesList.push("instabilité / flexion critique du genou");
   if (f.limp_detected) anomaliesList.push("asymétrie de la foulée / boiterie");
   if (f.sudden_stop_detected) anomaliesList.push("décélération brutale");
   if (shoulderAlert) anomaliesList.push("déséquilibre / protection de l'épaule");
 
   const computedDescription =
     anomaliesList.length > 0
-      ? `Analyse biomécanique IA v3.0 : ${anomaliesList.join(", ")}. Risque cinématique ${kinRiskPct}%, risque contextuel ${totalRiskPct}%.`
-      : `Surveillance biomécanique normale (risque cinématique ${kinRiskPct}%).`;
+      ? `Analyse biomécanique : ${anomaliesList.join(", ")}. Risque cinématique ${verdict.kinematicPct}%, risque contextuel ${verdict.riskPct}%.`
+      : `Surveillance biomécanique sans anomalie majeure (risque ${verdict.riskPct}%).`;
 
   const computedTreatment =
     kneeAlert || ankleAlert
@@ -127,8 +102,13 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
       ? "Immobilisation relative de l'épaule, cryothérapie et examen clinique articulaire."
       : "Suivi préventif standard et contrôle de la charge d'entraînement.";
 
-  const handleSignRapport = async () => {
-    if (!doctorName.trim()) return;
+  const handleSignRapport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!doctorName.trim()) {
+      setSignError("Veuillez saisir le nom du médecin responsable.");
+      return;
+    }
+    setSignError("");
     setSubmitting(true);
     try {
       const res = await fetch(`${serverUrl}/sign-rapport`, {
@@ -137,328 +117,486 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
         body: JSON.stringify({
           player_id: player.id,
           player_name: player.name,
-          doctor_name: doctorName,
-          status: effectiveStatus,
+          doctor_name: doctorName.trim(),
+          status: verdict.status,
           description: computedDescription,
           treatment_plan: computedTreatment,
-          comments: comments || "Validation clinique suite à l'analyse vidéo.",
+          comments: comments.trim() || "Validation clinique suite à l'analyse vidéo.",
           timestamp: new Date().toLocaleTimeString(),
-          recovery_duration: isCritical ? "À évaluer (examen clinique)" : "0 jours",
+          recovery_duration: verdict.isCritical ? "À évaluer (examen clinique)" : "0 jours",
           confidence_score: Math.round((player.pose_confidence ?? 0.85) * 100),
-          return_training_date: isCritical ? "Après avis médical" : "Immédiat",
-          return_match_date: isCritical ? "Après avis médical" : "Immédiat",
-          early_return_risk: isCritical ? "Élevé" : "Faible",
-          rehab_phases: isCritical ? "Phase 1: Examen clinique & repos | Phase 2: Réathlétisation" : "Entraînement normal",
-          workload_progression: isCritical ? "0% charge jusqu'au bilan" : "100% charge standard",
-          health_score: Math.max(10, 100 - totalRiskPct),
+          return_training_date: verdict.isCritical ? "Après avis médical" : "Immédiat",
+          return_match_date: verdict.isCritical ? "Après avis médical" : "Immédiat",
+          early_return_risk: verdict.isCritical ? "Élevé" : "Faible",
+          rehab_phases: verdict.isCritical ? "Phase 1 : Examen clinique & repos | Phase 2 : Réathlétisation" : "Entraînement normal",
+          workload_progression: verdict.isCritical ? "0% charge jusqu'au bilan" : "100% charge standard",
+          health_score: Math.max(10, 100 - verdict.riskPct),
         }),
       });
-      if (res.ok) setSigned(true);
-    } catch (err) {
-      console.error(err);
+      if (res.ok) {
+        setSigned(true);
+      } else {
+        setSignError("Le serveur n'a pas pu enregistrer le rapport. Réessayez.");
+      }
+    } catch {
+      setSignError("Erreur réseau lors de la génération du rapport PDF.");
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="space-y-6 text-slate-100">
-      {/* Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800/90">
-        <div className="flex items-center gap-3.5">
+    <article className="space-y-6">
+      {/* Clinical Dossier Header */}
+      <header className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[var(--border-default)]">
+        <div className="flex items-start gap-3">
           <button
+            type="button"
             onClick={onBack}
-            className="p-2.5 rounded-xl bg-[#0d1526] border border-slate-800 hover:border-sky-500/50 text-slate-300 hover:text-white transition-colors cursor-pointer"
+            aria-label="Retour à l'analyse vidéo"
+            className="mt-0.5 h-9 w-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-xl font-bold text-white">{player.name}</h2>
-              <span className="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-sky-300">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
+                {player.name}
+              </h1>
+              <span className="text-xs font-mono px-2 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
                 #{player.number}
               </span>
               {player.track_id && (
-                <span className="px-2 py-0.5 rounded-lg bg-sky-500/15 text-sky-300 text-xs font-mono">
+                <span className="text-xs font-mono px-2 py-0.5 rounded bg-[var(--accent-data-soft)] text-[var(--accent-data)]">
                   Track #{player.track_id}
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              {player.club || "Botola Pro"} • {player.position}
+            <p className="text-sm text-[var(--ink-secondary)] mt-0.5">
+              {player.club || "Botola Pro"} — {player.position}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-4">
           <div className="text-right">
-            <div className="text-[10px] uppercase tracking-wider text-slate-400">Cinématique / Contextuel</div>
-            <div className="text-sm font-mono font-bold text-white tabular-nums">
-              {kinRiskPct}% <span className="text-slate-500">/</span>{" "}
-              <span className={isCritical ? "text-red-400" : "text-emerald-400"}>{totalRiskPct}%</span>
+            <div className="text-xs text-[var(--ink-muted)]">Cinématique / Contextuel</div>
+            <div className="text-sm font-mono tabular-nums font-semibold text-[var(--ink-primary)]">
+              {verdict.kinematicPct}% / {verdict.riskPct}%
             </div>
           </div>
-          <span className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${badgeStyle}`}>
-            {isCritical ? <ShieldAlert className="w-4 h-4" /> : <ShieldCheck className="w-4 h-4" />}
-            {effectiveStatus}
+          <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border ${getBadgeClasses(verdict.tone)}`}>
+            {verdict.isCritical ? <ShieldAlert className="w-4 h-4" /> : <ShieldCheck className="w-4 h-4" />}
+            {verdict.label}
           </span>
         </div>
-      </div>
+      </header>
 
-      {/* Row 1: Incident Capture + Compact Biomechanical Body Map */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left: Capture & Structured Evidence */}
-        <div className="lg:col-span-7 rounded-2xl bg-[#0d1526]/90 border border-slate-800/90 overflow-hidden flex flex-col">
-          <div className="px-5 py-3.5 border-b border-slate-800/80 flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-2">
-              <Activity className="w-4 h-4 text-sky-400" />
-              Capture de l&apos;Incident &amp; Preuves Visuelles
-            </span>
-            {ev?.timestamp_s != null && (
-              <span className="text-xs font-mono text-amber-300">Pic à t={ev.timestamp_s}s</span>
-            )}
-          </div>
+      {/* Two-Zone Editorial Medical Dossier */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* LEFT (7 cols): Visual Capture + Risk Trajectory + Key Transitions */}
+        <div className="lg:col-span-7 space-y-6">
+          {/* Incident Capture Panel */}
+          <section className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[var(--border-default)] flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                Capture de l&apos;incident et preuves visuelles
+              </h2>
+              {ev?.timestamp_s != null && (
+                <span className="text-xs font-mono tabular-nums text-[var(--ink-muted)]">
+                  Pic à {ev.timestamp_s} s
+                </span>
+              )}
+            </div>
 
-          <div className="p-5 space-y-4 flex-1 flex flex-col justify-between">
-            {player.injury_image_url ? (
-              <div className="rounded-xl overflow-hidden border border-slate-800 bg-slate-950 aspect-video flex items-center justify-center">
+            <div className="bg-[var(--bg-viewport)] aspect-video flex items-center justify-center">
+              {player.injury_image_url ? (
                 <img
                   src={`${serverUrl}${player.injury_image_url}`}
-                  alt="Capture biomécanique de l'incident"
+                  alt={`Capture biomécanique pour ${player.name}`}
                   className="w-full h-full object-contain"
                 />
-              </div>
-            ) : (
-              <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/60 aspect-video flex flex-col items-center justify-center text-slate-500 p-6 text-center">
-                <ShieldCheck className="w-8 h-8 mb-2 text-emerald-500/70" />
-                <p className="text-xs font-medium text-slate-400">Aucune capture d&apos;incident critique enregistrée sur cette session.</p>
-              </div>
-            )}
+              ) : (
+                <p className="text-xs text-slate-400 px-6 text-center">
+                  Aucune image d&apos;incident critique capturée sur cette session.
+                </p>
+              )}
+            </div>
 
             {ev && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
-                  <div className="text-[10px] text-slate-400 uppercase">Identité</div>
-                  <div className={`font-semibold mt-0.5 ${ev.identity_status === "CONFIRMED" ? "text-emerald-400" : "text-amber-400"}`}>
-                    {ev.identity_status}
-                  </div>
+              <dl className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-default)] border-t border-[var(--border-default)] text-xs">
+                <div className="p-3">
+                  <dt className="text-[var(--ink-muted)]">Identité</dt>
+                  <dd className={`mt-0.5 font-medium ${ev.identity_status === "CONFIRMED" ? "text-[var(--status-safe)]" : "text-[var(--status-observe)]"}`}>
+                    {ev.identity_status === "CONFIRMED" ? "Confirmée" : "Incertaine"}
+                  </dd>
                 </div>
-                <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
-                  <div className="text-[10px] text-slate-400 uppercase">Zone</div>
-                  <div className="font-mono text-sky-300 mt-0.5">{ev.body_region}</div>
+                <div className="p-3">
+                  <dt className="text-[var(--ink-muted)]">Zone</dt>
+                  <dd className="mt-0.5 font-medium text-[var(--ink-primary)]">{formatBodyRegionFr(ev.body_region)}</dd>
                 </div>
-                <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
-                  <div className="text-[10px] text-slate-400 uppercase">Pose Conf.</div>
-                  <div className="font-mono text-white mt-0.5 tabular-nums">{Math.round(ev.pose_confidence * 100)}%</div>
+                <div className="p-3">
+                  <dt className="text-[var(--ink-muted)]">Confiance pose</dt>
+                  <dd className="mt-0.5 font-mono tabular-nums text-[var(--ink-primary)]">
+                    {Math.round(ev.pose_confidence * 100)}%
+                  </dd>
                 </div>
-                <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
-                  <div className="text-[10px] text-slate-400 uppercase">Track Conf.</div>
-                  <div className="font-mono text-white mt-0.5 tabular-nums">{Math.round(ev.tracking_confidence * 100)}%</div>
+                <div className="p-3">
+                  <dt className="text-[var(--ink-muted)]">Confiance suivi</dt>
+                  <dd className="mt-0.5 font-mono tabular-nums text-[var(--ink-primary)]">
+                    {Math.round(ev.tracking_confidence * 100)}%
+                  </dd>
                 </div>
-              </div>
+              </dl>
             )}
-          </div>
-        </div>
+          </section>
 
-        {/* Right: Compact Dark Body Map + Joint Angles */}
-        <div className="lg:col-span-5 rounded-2xl bg-[#0d1526]/90 border border-slate-800/90 p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-2">
-              <Layers className="w-4 h-4 text-teal-400" />
-              Carte Biomécanique ({isCritical ? "Pic Incident" : "Actuel"})
-            </h3>
-            <div className="flex items-center gap-2.5 text-[10px] text-slate-400">
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-400" /> Sain</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" /> Stress</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" /> Alerte</span>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-center py-2 rounded-xl bg-slate-950/70 border border-slate-800/80">
-            <svg viewBox="0 0 180 220" className="w-40 h-48">
-              <circle cx="90" cy="28" r="14" fill="none" stroke="#94A3B8" strokeWidth="2.5" />
-              <line x1="90" y1="42" x2="90" y2="115" stroke="#64748B" strokeWidth="3" />
-              <line x1="56" y1="56" x2="124" y2="56" stroke={colShoulder} strokeWidth="3.5" />
-              <line x1="56" y1="56" x2="42" y2="96" stroke={colShoulder} strokeWidth="3" />
-              <line x1="42" y1="96" x2="50" y2="128" stroke={colShoulder} strokeWidth="3" />
-              <line x1="124" y1="56" x2="138" y2="96" stroke={colShoulder} strokeWidth="3" />
-              <line x1="138" y1="96" x2="130" y2="128" stroke={colShoulder} strokeWidth="3" />
-              <line x1="68" y1="115" x2="112" y2="115" stroke={colHip} strokeWidth="3.5" />
-              <line x1="68" y1="115" x2="64" y2="162" stroke={colKnee} strokeWidth="3.5" />
-              <line x1="64" y1="162" x2="62" y2="205" stroke={colAnkle} strokeWidth="3.5" />
-              <line x1="112" y1="115" x2="116" y2="162" stroke={colKnee} strokeWidth="3.5" />
-              <line x1="116" y1="162" x2="118" y2="205" stroke={colAnkle} strokeWidth="3.5" />
-              <circle cx="56" cy="56" r="5" fill={colShoulder} />
-              <circle cx="124" cy="56" r="5" fill={colShoulder} />
-              <circle cx="68" cy="115" r="5" fill={colHip} />
-              <circle cx="112" cy="115" r="5" fill={colHip} />
-              <circle cx="64" cy="162" r="6" fill={colKnee} />
-              <circle cx="116" cy="162" r="6" fill={colKnee} />
-              <circle cx="62" cy="205" r="5" fill={colAnkle} />
-              <circle cx="118" cy="205" r="5" fill={colAnkle} />
-            </svg>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2 text-center">
-            <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
-              <div className="text-[10px] text-slate-400">Genou G</div>
-              <div className={`text-sm font-mono font-bold tabular-nums ${kneeAlert ? "text-red-400" : "text-white"}`}>{f.knee_angle_left}°</div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
-              <div className="text-[10px] text-slate-400">Genou D</div>
-              <div className={`text-sm font-mono font-bold tabular-nums ${kneeAlert ? "text-red-400" : "text-white"}`}>{f.knee_angle_right}°</div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
-              <div className="text-[10px] text-slate-400">Vitesse</div>
-              <div className="text-sm font-mono font-bold text-sky-300 tabular-nums">{f.speed} m/s</div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
-              <div className="text-[10px] text-slate-400">Cheville G</div>
-              <div className="text-xs font-mono font-semibold text-slate-200 tabular-nums">{f.ankle_angle_left}°</div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
-              <div className="text-[10px] text-slate-400">Cheville D</div>
-              <div className="text-xs font-mono font-semibold text-slate-200 tabular-nums">{f.ankle_angle_right}°</div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
-              <div className="text-[10px] text-slate-400">Asymétrie</div>
-              <div className="text-xs font-mono font-semibold text-amber-300 tabular-nums">
-                {Math.round((f.asymmetry_index ?? 0) * 100)}%
+          {/* Risk Trajectory & Deduplicated Transitions */}
+          <section className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] divide-y divide-[var(--border-default)]">
+            <div className="p-5">
+              <div className="flex items-baseline justify-between mb-4">
+                <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Courbe d&apos;évolution du risque
+                </h2>
+                <span className="text-xs text-[var(--ink-muted)]">Seuil critique à 70%</span>
+              </div>
+              <div className="h-52 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={chartData} margin={{ top: 6, right: 8, left: -16, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="clinicalRiskFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#C81E1E" stopOpacity={0.2} />
+                        <stop offset="95%" stopColor="#C81E1E" stopOpacity={0.0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
+                    <XAxis dataKey="idx" stroke="#646B75" fontSize={11} tickLine={false} />
+                    <YAxis domain={[0, 100]} stroke="#646B75" fontSize={11} tickLine={false} unit="%" />
+                    <ReferenceLine y={70} stroke="#991B1B" strokeDasharray="4 4" />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "#FFFFFF",
+                        borderColor: "#DCDED9",
+                        borderRadius: "6px",
+                        fontSize: "12px",
+                        color: "#14171A",
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="risk"
+                      name="Risque (%)"
+                      stroke="#C81E1E"
+                      strokeWidth={2}
+                      fill="url(#clinicalRiskFill)"
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
               </div>
             </div>
-          </div>
-        </div>
-      </div>
 
-      {/* Row 2: Risk Curve + Deduplicated Timeline | Breakdown + PDF Sign-Off */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left: Chart + Clean Deduplicated Events */}
-        <div className="lg:col-span-7 space-y-5">
-          <div className="rounded-2xl bg-[#0d1526]/90 border border-slate-800/90 p-5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-white mb-4">Courbe de Risque Biomécanique (%)</h3>
-            <div className="h-48 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartData}>
-                  <defs>
-                    <linearGradient id="riskGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#0EA5E9" stopOpacity={0.45} />
-                      <stop offset="95%" stopColor="#0EA5E9" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
-                  <XAxis dataKey="idx" stroke="#64748B" fontSize={10} />
-                  <YAxis domain={[0, 100]} stroke="#64748B" fontSize={10} />
-                  <Tooltip
-                    contentStyle={{ backgroundColor: "#0b1222", borderColor: "#1e293b", borderRadius: "10px", fontSize: "12px" }}
-                    labelStyle={{ color: "#94a3b8" }}
-                  />
-                  <Area type="monotone" dataKey="risk" stroke="#0EA5E9" strokeWidth={2} fill="url(#riskGrad)" />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-[#0d1526]/90 border border-slate-800/90 p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-2">
-                <Clock className="w-4 h-4 text-sky-400" />
-                Transitions Clés (Logs Dédupliqués)
-              </h3>
-              <span className="text-[11px] font-mono text-slate-500">{compactEvents.length} événements</span>
-            </div>
-            {compactEvents.length === 0 ? (
-              <p className="text-xs text-slate-500">Aucun événement enregistré.</p>
-            ) : (
-              <div className="space-y-2">
-                {compactEvents.map((evItem, i) => (
-                  <div key={i} className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-900/80 border border-slate-800/80 text-xs">
-                    <div className="flex items-center gap-2.5">
-                      <span className={`w-2 h-2 rounded-full ${evItem.risk_pct >= 45 ? "bg-red-500" : evItem.risk_pct >= 20 ? "bg-amber-400" : "bg-emerald-400"}`} />
-                      <span className="font-semibold text-white">{evItem.status}</span>
-                      {evItem.count > 1 && (
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
-                          ×{evItem.count}
+            <div className="p-5">
+              <div className="flex items-baseline justify-between mb-3">
+                <h3 className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Transitions clés de la session
+                </h3>
+                <span className="text-xs font-mono tabular-nums text-[var(--ink-muted)]">
+                  {compactEvents.length} {compactEvents.length > 1 ? "transitions" : "transition"}
+                </span>
+              </div>
+              {compactEvents.length === 0 ? (
+                <p className="text-xs text-[var(--ink-muted)]">Aucune transition enregistrée.</p>
+              ) : (
+                <ul className="divide-y divide-[var(--border-default)] text-xs">
+                  {compactEvents.map((item, i) => {
+                    const tone = getStatusTone(item.status);
+                    return (
+                      <li key={i} className="py-2 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium border ${getBadgeClasses(tone)}`}>
+                            {getStatusLabel(item.status)}
+                          </span>
+                          {item.count > 1 && (
+                            <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                              ×{item.count}
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono tabular-nums font-medium text-[var(--ink-primary)]">
+                          {item.riskPct}%
                         </span>
-                      )}
-                    </div>
-                    <span className="font-mono text-slate-300 tabular-nums">{evItem.risk_pct}%</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </section>
         </div>
 
-        {/* Right: Factors + Medical Context + Clinical PDF Sign-Off */}
-        <div className="lg:col-span-5 space-y-5">
-          <div className="rounded-2xl bg-[#0d1526]/90 border border-slate-800/90 p-5 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400" />
-              Facteurs Détectés &amp; Contexte Médical
-            </h3>
+        {/* RIGHT (5 cols): Anatomical Assessment + Factors + PDF Sign-Off */}
+        <div className="lg:col-span-5 space-y-6">
+          {/* Anatomical Joint Summary */}
+          <section className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                Bilan articulaire ({verdict.isCritical ? "pic incident" : "actuel"})
+              </h2>
+              <div className="flex items-center gap-3 text-[11px] text-[var(--ink-muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-[#15803D]" /> Normal
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-[#B91C1C]" /> Alerte
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+              <div className="sm:col-span-5 flex items-center justify-center rounded-[6px] bg-[var(--bg-canvas)] border border-[var(--border-default)] py-3">
+                <svg viewBox="0 0 180 220" className="w-32 h-40" role="img" aria-label="Schéma articulaire de l'athlète">
+                  <circle cx="90" cy="28" r="13" fill="none" stroke="#454C56" strokeWidth="2.2" />
+                  <line x1="90" y1="41" x2="90" y2="114" stroke="#646B75" strokeWidth="2.5" />
+                  <line x1="58" y1="56" x2="122" y2="56" stroke={colShoulder} strokeWidth="3" />
+                  <line x1="58" y1="56" x2="44" y2="96" stroke={colShoulder} strokeWidth="2.5" />
+                  <line x1="44" y1="96" x2="52" y2="128" stroke={colShoulder} strokeWidth="2.5" />
+                  <line x1="122" y1="56" x2="136" y2="96" stroke={colShoulder} strokeWidth="2.5" />
+                  <line x1="136" y1="96" x2="128" y2="128" stroke={colShoulder} strokeWidth="2.5" />
+                  <line x1="68" y1="114" x2="112" y2="114" stroke={colHip} strokeWidth="3" />
+                  <line x1="68" y1="114" x2="64" y2="162" stroke={colKnee} strokeWidth="3" />
+                  <line x1="64" y1="162" x2="62" y2="204" stroke={colAnkle} strokeWidth="3" />
+                  <line x1="112" y1="114" x2="116" y2="162" stroke={colKnee} strokeWidth="3" />
+                  <line x1="116" y1="162" x2="118" y2="204" stroke={colAnkle} strokeWidth="3" />
+                  <circle cx="58" cy="56" r="4.5" fill={colShoulder} />
+                  <circle cx="122" cy="56" r="4.5" fill={colShoulder} />
+                  <circle cx="68" cy="114" r="4.5" fill={colHip} />
+                  <circle cx="112" cy="114" r="4.5" fill={colHip} />
+                  <circle cx="64" cy="162" r="5.5" fill={colKnee} />
+                  <circle cx="116" cy="162" r="5.5" fill={colKnee} />
+                  <circle cx="62" cy="204" r="4.5" fill={colAnkle} />
+                  <circle cx="118" cy="204" r="4.5" fill={colAnkle} />
+                </svg>
+              </div>
+
+              <dl className="sm:col-span-7 divide-y divide-[var(--border-default)] text-xs">
+                <div className="py-2 flex justify-between">
+                  <dt className="text-[var(--ink-muted)]">Genou gauche</dt>
+                  <dd className={`font-mono tabular-nums font-semibold ${kneeAlert ? "text-[var(--status-critical)]" : "text-[var(--ink-primary)]"}`}>
+                    {f.knee_angle_left}°
+                  </dd>
+                </div>
+                <div className="py-2 flex justify-between">
+                  <dt className="text-[var(--ink-muted)]">Genou droit</dt>
+                  <dd className={`font-mono tabular-nums font-semibold ${kneeAlert ? "text-[var(--status-critical)]" : "text-[var(--ink-primary)]"}`}>
+                    {f.knee_angle_right}°
+                  </dd>
+                </div>
+                <div className="py-2 flex justify-between">
+                  <dt className="text-[var(--ink-muted)]">Cheville gauche</dt>
+                  <dd className="font-mono tabular-nums text-[var(--ink-primary)]">{f.ankle_angle_left}°</dd>
+                </div>
+                <div className="py-2 flex justify-between">
+                  <dt className="text-[var(--ink-muted)]">Cheville droite</dt>
+                  <dd className="font-mono tabular-nums text-[var(--ink-primary)]">{f.ankle_angle_right}°</dd>
+                </div>
+                <div className="py-2 flex justify-between">
+                  <dt className="text-[var(--ink-muted)]">Vitesse estimée</dt>
+                  <dd className="font-mono tabular-nums text-[var(--ink-primary)]">{f.speed} m/s</dd>
+                </div>
+                <div className="py-2 flex justify-between">
+                  <dt className="text-[var(--ink-muted)]">Asymétrie foulée</dt>
+                  <dd className="font-mono tabular-nums text-[var(--ink-primary)]">
+                    {Math.round((f.asymmetry_index ?? 0) * 100)}%
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </section>
+
+          {/* Mathematical Physics & Biomechanical Forces */}
+          {player.physics && (
+            <section className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Physique biomécanique (forces &amp; couples)
+                </h2>
+                <span className="text-xs font-mono tabular-nums font-semibold px-2 py-0.5 rounded bg-[var(--accent-data-soft)] text-[var(--accent-data)] border border-[var(--accent-data-border)]">
+                  Contrainte {player.physics.mechanical_strain_index}/100
+                </span>
+              </div>
+              <dl className="grid grid-cols-2 gap-x-6 divide-y divide-[var(--border-default)] text-xs">
+                <div className="py-2 flex justify-between gap-2">
+                  <dt className="text-[var(--ink-muted)]">Décélération (G)</dt>
+                  <dd className="font-mono tabular-nums font-semibold text-[var(--ink-primary)]">
+                    {player.physics.deceleration_g} G
+                  </dd>
+                </div>
+                <div className="py-2 flex justify-between gap-2">
+                  <dt className="text-[var(--ink-muted)]">Couple genou</dt>
+                  <dd className="font-mono tabular-nums font-semibold text-[var(--ink-primary)]">
+                    {player.physics.estimated_knee_torque_nm} N·m
+                  </dd>
+                </div>
+                <div className="py-2 flex justify-between gap-2">
+                  <dt className="text-[var(--ink-muted)]">Vitesse ang. genou</dt>
+                  <dd className="font-mono tabular-nums text-[var(--ink-primary)]">
+                    {player.physics.knee_angular_velocity_dps} °/s
+                  </dd>
+                </div>
+                <div className="py-2 flex justify-between gap-2">
+                  <dt className="text-[var(--ink-muted)]">Puissance impact</dt>
+                  <dd className="font-mono tabular-nums text-[var(--ink-primary)]">
+                    {player.physics.impact_power_w} W
+                  </dd>
+                </div>
+                <div className="py-2 flex justify-between gap-2">
+                  <dt className="text-[var(--ink-muted)]">Valgus FPPA (2D)</dt>
+                  <dd className="font-mono tabular-nums text-[var(--ink-primary)]">
+                    {player.physics.fppa_valgus_deg}°
+                  </dd>
+                </div>
+                <div className="py-2 flex justify-between gap-2">
+                  <dt className="text-[var(--ink-muted)]">Inclinaison tronc</dt>
+                  <dd className="font-mono tabular-nums text-[var(--ink-primary)]">
+                    {player.physics.trunk_lean_deg}°
+                  </dd>
+                </div>
+                <div className="py-2 flex justify-between gap-2 col-span-2">
+                  <dt className="text-[var(--ink-muted)]">Indice de symétrie bilatérale (Robinson SI)</dt>
+                  <dd className="font-mono tabular-nums font-semibold text-[var(--ink-primary)]">
+                    {player.physics.robinson_si_pct}%
+                  </dd>
+                </div>
+              </dl>
+            </section>
+          )}
+
+          {/* Similar Historical Players Cohort */}
+          {player.similar_players && player.similar_players.length > 0 && (
+            <section className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Profils historiques similaires
+                </h2>
+                {player.cohort_recurrence_pct != null && (
+                  <span className="text-xs font-mono tabular-nums text-[var(--accent-data)] font-medium">
+                    Récidive {player.cohort_recurrence_pct}%
+                  </span>
+                )}
+              </div>
+              <ul className="divide-y divide-[var(--border-default)] text-xs">
+                {player.similar_players.map((sp) => (
+                  <li key={sp.id} className="py-2 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-medium text-[var(--ink-primary)]">
+                        {sp.name}{" "}
+                        <span className="font-normal text-[var(--ink-muted)]">({sp.club})</span>
+                      </div>
+                      <div className="text-[11px] text-[var(--ink-secondary)] mt-0.5">
+                        {sp.shared_factors.map(formatInjuryTagFr).join(", ") || sp.previous_injuries.map(formatInjuryTagFr).join(", ")}
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-mono tabular-nums font-semibold px-2 py-0.5 rounded bg-[var(--accent-data-soft)] text-[var(--accent-data)] border border-[var(--accent-data-border)]">
+                      {sp.similarity_pct}%
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* Detected Factors + Medical History */}
+          <section className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+              Facteurs détectés et antécédents
+            </h2>
             {player.risk_breakdown && player.risk_breakdown.length > 0 ? (
-              <div className="space-y-1.5">
+              <ul className="divide-y divide-[var(--border-default)] text-xs">
                 {player.risk_breakdown.map((b, i) => (
-                  <div key={i} className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-900/80 border border-slate-800 text-xs">
-                    <span className={b.category === "history" ? "text-slate-400" : "text-white font-medium"}>{b.factor}</span>
-                    <span className={`font-mono font-semibold ${b.category === "history" ? "text-sky-400" : "text-amber-300"}`}>
+                  <li key={i} className="py-2 flex items-baseline justify-between gap-3">
+                    <span className={b.category === "history" ? "text-[var(--ink-muted)]" : "text-[var(--ink-primary)] font-medium"}>
+                      {b.factor}
+                    </span>
+                    <span className="font-mono tabular-nums text-[var(--ink-secondary)] shrink-0">
                       +{Math.round(b.points * 100)}%
                     </span>
-                  </div>
+                  </li>
                 ))}
-              </div>
+              </ul>
             ) : (
-              <p className="text-xs text-slate-400">Aucun facteur de risque déclenché.</p>
+              <p className="text-xs text-[var(--ink-muted)]">Aucun facteur biomécanique déclenché.</p>
             )}
 
-            {kaggleMatch && (
-              <div className="pt-2 border-t border-slate-800 text-[11px] text-slate-400">
-                <span className="text-slate-300 font-semibold">Antécédents connus: </span>
-                {kaggleMatch.previous_injuries.join(", ") || "Aucun"}
+            {kaggleMatch && kaggleMatch.previous_injuries.length > 0 && (
+              <div className="pt-3 border-t border-[var(--border-default)] text-xs text-[var(--ink-secondary)]">
+                <span className="font-medium text-[var(--ink-primary)]">Antécédents documentés : </span>
+                {kaggleMatch.previous_injuries.map(formatInjuryTagFr).join(", ")}
               </div>
             )}
-          </div>
+          </section>
 
-          <div className="rounded-2xl bg-[#0d1526]/90 border border-slate-800/90 p-5 space-y-3.5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-2">
-              <FileText className="w-4 h-4 text-sky-400" />
-              Validation &amp; Rapport Médical PDF
-            </h3>
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Médecin responsable</label>
-              <input
-                type="text"
-                value={doctorName}
-                onChange={(e) => setDoctorName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-sky-500"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Remarques cliniques</label>
-              <textarea
-                rows={3}
-                value={comments}
-                onChange={(e) => setComments(e.target.value)}
-                placeholder="Observations du staff médical..."
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
-              />
-            </div>
-            <button
-              onClick={handleSignRapport}
-              disabled={submitting || signed}
-              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-sky-500 to-teal-500 hover:from-sky-400 hover:to-teal-400 disabled:opacity-50 text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 cursor-pointer"
-            >
-              {submitting ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : signed ? (
-                <><CheckCircle2 className="w-4 h-4" /> Rapport signé &amp; archivé</>
-              ) : (
-                <><PenTool className="w-4 h-4" /> Signer et générer le PDF</>
+          {/* Clinical Sign-Off & PDF Generation */}
+          <section className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-5">
+            <h2 className="text-sm font-semibold text-[var(--ink-primary)] mb-3">
+              Validation médicale et rapport PDF
+            </h2>
+            <form onSubmit={handleSignRapport} className="space-y-3.5" noValidate>
+              <div>
+                <label htmlFor="doctor-name" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                  Médecin responsable
+                </label>
+                <input
+                  id="doctor-name"
+                  type="text"
+                  value={doctorName}
+                  onChange={(e) => setDoctorName(e.target.value)}
+                  className="w-full h-9 px-3 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-strong)] text-sm text-[var(--ink-primary)] focus:border-[var(--accent-data)]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="clinical-notes" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                  Remarques cliniques
+                </label>
+                <textarea
+                  id="clinical-notes"
+                  rows={3}
+                  value={comments}
+                  onChange={(e) => setComments(e.target.value)}
+                  placeholder="Observations terrain, examen palpatoire, décision de sortie..."
+                  className="w-full p-3 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-strong)] text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-data)]"
+                />
+              </div>
+
+              {signError && (
+                <p role="alert" className="text-xs text-[var(--status-critical)]">
+                  {signError}
+                </p>
               )}
-            </button>
-          </div>
+
+              <button
+                type="submit"
+                disabled={submitting || signed}
+                className="w-full h-10 px-4 rounded-[6px] bg-[var(--accent-data)] hover:bg-[var(--accent-data-hover)] disabled:opacity-50 text-white text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                {submitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : signed ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    Rapport signé et archivé
+                  </>
+                ) : (
+                  <>
+                    <PenTool className="w-4 h-4" />
+                    Signer et générer le rapport PDF
+                  </>
+                )}
+              </button>
+            </form>
+          </section>
         </div>
       </div>
-    </div>
+    </article>
   );
 }

@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from biomechanics_physics import BiomechanicalPhysicsCalculator
+
 
 def calculate_angle(a: Tuple[float, float], b: Tuple[float, float], c: Tuple[float, float]) -> float:
     """Calculates the interior angle abc (in degrees) between 2D/3D points a, b, c."""
@@ -95,7 +97,9 @@ class InjuryRiskEngine:
             "shoulder_guarding": 0,
             "imbalance": 0,
             "fatigue": 0,
+            "high_torque_valgus": 0,
         }
+        self.physics = BiomechanicalPhysicsCalculator()
         self.last_time: float = time.time()
 
     def reset_kinematics_on_cut(self) -> None:
@@ -108,6 +112,7 @@ class InjuryRiskEngine:
         self.last_positions.clear()
         self.smoothed_landmarks.clear()
         self.smoothed_angles.clear()
+        self.physics.reset()
         for k in self.anomaly_streaks:
             self.anomaly_streaks[k] = 0
 
@@ -395,6 +400,26 @@ class InjuryRiskEngine:
                 raw_fatigue_trend = True
         fatigue_trend_detected = self._gate_persistence("fatigue", raw_fatigue_trend, min_frames=4)
 
+        # --- PHYSICS CALCULATIONS (Newtonian Braking G-Force, Torque, Power, FPPA, Robinson SI) ---
+        max_l_ank = max(self.left_ankle_speed_history) if self.left_ankle_speed_history else 0.0
+        max_r_ank = max(self.right_ankle_speed_history) if self.right_ankle_speed_history else 0.0
+        physics_metrics = self.physics.compute(
+            pts=pts,
+            speed_mps=speed_mps,
+            knee_angle_l=knee_angle_l,
+            knee_angle_r=knee_angle_r,
+            max_ankle_l=max_l_ank,
+            max_ankle_r=max_r_ank,
+            dt=dt,
+        )
+
+        # 8. Physics High-Torque + Dynamic Valgus / Trunk Collapse Rule
+        raw_high_torque = (
+            (physics_metrics["deceleration_g"] >= 1.6 or physics_metrics["estimated_knee_torque_nm"] >= 165.0)
+            and (physics_metrics["fppa_valgus_deg"] >= 15.0 or physics_metrics["trunk_lean_deg"] >= 24.0)
+        )
+        high_torque_detected = self._gate_persistence("high_torque_valgus", raw_high_torque, min_frames=3)
+
         # --- EXPLAINABLE RISK SCORING (Kinematic vs Contextual History) ---
         medical_profile = medical_profile or {}
         prev_injuries = medical_profile.get("previous_injuries", [])
@@ -428,6 +453,12 @@ class InjuryRiskEngine:
             add_factor("Déséquilibre postural répété", 0.20)
         if fatigue_trend_detected:
             add_factor("Baisse de régime / Fatigue musculaire", 0.15)
+        if high_torque_detected:
+            add_factor(
+                f"Contrainte mécanique élevée ({physics_metrics['deceleration_g']:.1f}G, "
+                f"{physics_metrics['estimated_knee_torque_nm']:.0f} N·m, valgus {physics_metrics['fppa_valgus_deg']:.0f}°)",
+                0.30,
+            )
 
         # Contextual Medical History Cross-Matching (bounded modifier, only when kinematic anomaly exists)
         if kinematic_score > 0.0:
@@ -483,6 +514,7 @@ class InjuryRiskEngine:
             "kinematic_risk_score": kinematic_score,
             "status": status,
             "pose_confidence": round(pose_confidence, 3),
+            "physics": physics_metrics,
             "medical_matches": list(dict.fromkeys(medical_matches)),
             "risk_breakdown": risk_breakdown,
             "features": {

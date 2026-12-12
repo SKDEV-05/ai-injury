@@ -1,12 +1,13 @@
 "use client";
 import React, { useState, useEffect } from "react";
-import { Activity, LogOut, FileText, Clock, Download } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Activity, AlertTriangle, Download, FileText, LogOut } from "lucide-react";
 import LoginView from "../components/LoginView";
 import DashboardView from "../components/DashboardView";
 import PlayerDetailView from "../components/PlayerDetailView";
+import AlertsView from "../components/AlertsView";
 import InjuryWebSocketClient from "../services/websocket";
 import { Player, AlertEntry, ServerConfig } from "../types";
+import { getBadgeClasses, getStatusLabel, getStatusTone } from "../lib/status";
 
 export interface KagglePlayer {
   name: string;
@@ -19,24 +20,31 @@ export interface KagglePlayer {
   repeated_injury_history: boolean;
 }
 
+interface SignedRapport {
+  player_id: string;
+  player_name: string;
+  doctor_name: string;
+  status: string;
+  description: string;
+  treatment_plan: string;
+  comments: string;
+  timestamp: string;
+  pdf_url?: string;
+}
+
 export default function Home() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [serverConfig, setServerConfig] = useState<ServerConfig>({ ip: "", port: "" });
+  const [serverConfig, setServerConfig] = useState<ServerConfig>({ ip: "127.0.0.1", port: "8050" });
   const [connectionStatus, setConnectionStatus] = useState<"disconnected" | "connecting" | "connected">("disconnected");
-  
-  // Core dynamic states
+
   const [players, setPlayers] = useState<Record<string, Player>>({});
   const [alerts, setAlerts] = useState<AlertEntry[]>([]);
-  const [rapports, setRapports] = useState<any[]>([]);
-  
-  // Kaggle injury database
+  const [rapports, setRapports] = useState<SignedRapport[]>([]);
   const [kaggleData, setKaggleData] = useState<KagglePlayer[]>([]);
-  
-  // Navigation states (Tab routing)
-  const [activeTab, setActiveTab] = useState<"dashboard" | "rapports">("dashboard");
+
+  const [activeTab, setActiveTab] = useState<"dashboard" | "alerts" | "rapports">("dashboard");
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
 
-  // Fetch Kaggle data after login
   const fetchKaggleData = async (ip: string, port: string) => {
     try {
       const res = await fetch(`http://${ip}:${port}/kaggle-data`);
@@ -49,74 +57,41 @@ export default function Home() {
     }
   };
 
-  // Handle Login and start WebSocket
   const handleLogin = (config: ServerConfig & { email: string }) => {
     setServerConfig({ ip: config.ip, port: config.port });
     setIsLoggedIn(true);
-
-    // Fetch Kaggle injury database
     fetchKaggleData(config.ip, config.port);
 
     const wsUrl = `ws://${config.ip}:${config.port}/live`;
-    
     InjuryWebSocketClient.connect(
       wsUrl,
-      // onMessage callback
-      (message: any) => {
+      (message) => {
         if (message.type === "SNAPSHOT") {
-          const playerMap: Record<string, Player> = {};
-          message.players.forEach((p: Player) => {
-            playerMap[p.id] = p;
+          const playersDict: Record<string, Player> = {};
+          ((message.players as Player[]) || []).forEach((p: Player) => {
+            playersDict[p.id] = p;
           });
-          setPlayers(playerMap);
-          setAlerts(message.alerts || []);
-          setRapports(message.rapports || []);
-        } else if (message.type === "PLAYER_UPDATE") {
+          setPlayers(playersDict);
+          setAlerts((message.alerts as AlertEntry[]) || []);
+          setRapports((message.rapports as SignedRapport[]) || []);
+        } else if (message.type === "PLAYER_UPDATE" && message.player_id && message.data) {
+          const pid = message.player_id;
+          const pdata = message.data as Player;
           setPlayers((prev) => ({
             ...prev,
-            [message.player_id]: message.data,
+            [pid]: pdata,
           }));
-        } else if (message.type === "RAPPORT_SIGNED") {
-          const newRapport = { ...message.rapport, pdf_url: message.pdf_url };
-          setRapports((prev) => [...prev, newRapport]);
-          
-          // Trigger HTML5 Web Notification if granted
-          if (typeof window !== "undefined" && "Notification" in window) {
-            if (Notification.permission === "granted") {
-              new Notification(`✓ RAPPORT MÉDICAL ARCHIVÉ`, {
-                body: message.message,
-              });
-            }
-          }
-        } else if (message.type === "INJURY_ALERT") {
-          const alert: AlertEntry = message.alert;
-          setAlerts((prev) => [alert, ...prev]);
-
-          // Trigger HTML5 Web Notification if granted
-          if (typeof window !== "undefined" && "Notification" in window) {
-            if (Notification.permission === "granted") {
-              new Notification(`🚨 ALERTE SAFETY`, {
-                body: `${alert.player_name} (${alert.status}): ${alert.description}`,
-              });
-            }
-          }
+        } else if (message.type === "INJURY_ALERT" && message.alert) {
+          setAlerts((prev) => [message.alert as AlertEntry, ...prev]);
+        } else if (message.type === "RAPPORT_SIGNED" && message.rapport) {
+          setRapports((prev) => [message.rapport as SignedRapport, ...prev]);
         }
       },
-      // onStatusChange callback
-      (status: "disconnected" | "connecting" | "connected") => {
+      (status) => {
         setConnectionStatus(status);
       }
     );
   };
-
-  // Notification Permission Handlers
-  useEffect(() => {
-    if (typeof window !== "undefined" && "Notification" in window) {
-      if (Notification.permission === "default") {
-        Notification.requestPermission();
-      }
-    }
-  }, []);
 
   const handleLogout = () => {
     InjuryWebSocketClient.disconnect();
@@ -124,12 +99,19 @@ export default function Home() {
     setPlayers({});
     setAlerts([]);
     setRapports([]);
-    setKaggleData([]);
     setSelectedPlayerId(null);
-    setActiveTab("dashboard");
   };
 
-  // REST API simulated incident post triggers
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [activeTab, selectedPlayerId]);
+
+  useEffect(() => {
+    return () => {
+      InjuryWebSocketClient.disconnect();
+    };
+  }, []);
+
   const handleTriggerMockEvent = async (
     playerId: string,
     riskScore: number,
@@ -137,24 +119,20 @@ export default function Home() {
     eventType: string,
     description: string
   ) => {
-    const endpoint = `http://${serverConfig.ip}:${serverConfig.port}/event`;
     try {
-      const response = await fetch(endpoint, {
+      await fetch(`http://${serverConfig.ip}:${serverConfig.port}/event`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           player_id: playerId,
           risk_score: riskScore,
-          status: status,
+          status,
           event_type: eventType,
-          description: description,
+          description,
         }),
       });
-      await response.json();
-    } catch (error) {
-      console.error("Failed to trigger mock event:", error);
+    } catch (err) {
+      console.error("Failed to trigger event:", err);
     }
   };
 
@@ -164,12 +142,8 @@ export default function Home() {
 
   const handleDownloadPDF = async (pdfUrl: string) => {
     if (!pdfUrl) return;
-    
-    // The pdfUrl is now a relative path like "static/rapports/Rapport_xxx.pdf"
-    // Extract just the filename for the download-rapport endpoint
     const filename = pdfUrl.substring(pdfUrl.lastIndexOf("/") + 1);
     const downloadUrl = `http://${serverConfig.ip}:${serverConfig.port}/download-rapport/${filename}`;
-    
     try {
       const res = await fetch(downloadUrl);
       if (!res.ok) throw new Error("Failed to download PDF");
@@ -182,8 +156,7 @@ export default function Home() {
       link.click();
       link.parentNode?.removeChild(link);
       window.URL.revokeObjectURL(blobUrl);
-    } catch (err) {
-      console.error("Direct download failed, falling back to open in tab:", err);
+    } catch {
       window.open(downloadUrl, "_blank");
     }
   };
@@ -192,108 +165,168 @@ export default function Home() {
     return <LoginView onLogin={handleLogin} />;
   }
 
-  return (
-    <div className="min-h-screen bg-[#060b14] text-slate-100 flex flex-col md:flex-row">
-      {/* Sidebar Navigation */}
-      <aside className="w-full md:w-64 bg-[#0b1222]/95 backdrop-blur-xl border-b md:border-b-0 md:border-r border-slate-800/80 flex flex-row md:flex-col justify-between p-4 md:p-6 shrink-0 z-40 sticky top-0 md:h-screen">
-        <div className="flex flex-row md:flex-col gap-4 md:gap-8 w-full items-center md:items-start justify-between md:justify-start">
-          {/* Logo Brand */}
-          <div
-            onClick={() => { setSelectedPlayerId(null); setActiveTab("dashboard"); }}
-            className="flex items-center gap-3 cursor-pointer text-white group"
-          >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500/20 to-teal-500/20 flex items-center justify-center border border-sky-500/30 shadow-sm">
-              <img
-                src="/dr_safety_logo.png"
-                alt="Dr. Safety Logo"
-                className="w-6 h-6 object-contain"
-              />
-            </div>
-            <div className="hidden sm:block">
-              <span className="font-extrabold text-sm tracking-wider uppercase block leading-tight text-white">
-                Athlete Shield
-              </span>
-              <span className="text-[10px] font-mono text-sky-400 tracking-wider uppercase">
-                Dr. Safety v3.0
-              </span>
-            </div>
-          </div>
+  const serverUrl = `http://${serverConfig.ip}:${serverConfig.port}`;
+  const connText =
+    connectionStatus === "connected"
+      ? "Serveur connecté"
+      : connectionStatus === "connecting"
+      ? "Connexion..."
+      : "Hors ligne";
+  const connDot =
+    connectionStatus === "connected"
+      ? "bg-[var(--status-safe)]"
+      : connectionStatus === "connecting"
+      ? "bg-[var(--status-observe)]"
+      : "bg-[var(--status-critical)]";
 
-          {/* Navigation Links */}
-          <nav className="flex flex-row md:flex-col gap-1.5 md:w-full">
+  return (
+    <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+      {/* Top Clinical Navigation Bar */}
+      <header className="sticky top-0 z-40 bg-[var(--bg-surface)] border-b border-[var(--border-default)]">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+          {/* Brand */}
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedPlayerId(null);
+              setActiveTab("dashboard");
+            }}
+            className="flex items-center gap-2.5 text-left cursor-pointer shrink-0"
+          >
+            <img
+              src="/dr_safety_logo.png"
+              alt="Logo Athlete Shield"
+              className="w-7 h-7 object-contain"
+            />
+            <span className="text-sm font-semibold tracking-tight text-[var(--ink-primary)]">
+              Athlete Shield
+            </span>
+          </button>
+
+          {/* Desktop Navigation Tabs (lg+ to prevent 768px tablet header overflow) */}
+          <nav aria-label="Navigation principale" className="hidden lg:flex items-center h-full gap-1">
             <button
-              onClick={() => { setSelectedPlayerId(null); setActiveTab("dashboard"); }}
-              className={`h-10 px-3.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-2.5 cursor-pointer ${
+              type="button"
+              onClick={() => {
+                setSelectedPlayerId(null);
+                setActiveTab("dashboard");
+              }}
+              aria-current={activeTab === "dashboard" && !selectedPlayerId ? "page" : undefined}
+              className={`h-full px-3.5 text-sm font-medium whitespace-nowrap inline-flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
                 activeTab === "dashboard" && !selectedPlayerId
-                  ? "bg-sky-500/15 text-sky-300 border border-sky-500/30 shadow-sm"
-                  : "text-slate-400 hover:text-white hover:bg-slate-800/60"
+                  ? "border-[var(--accent-data)] text-[var(--accent-data)]"
+                  : "border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
               }`}
             >
-              <Activity className="w-4 h-4" /> <span className="hidden xs:inline md:inline">Command Center</span>
+              <Activity className="w-4 h-4" />
+              Analyse vidéo
             </button>
             <button
-              onClick={() => { setSelectedPlayerId(null); setActiveTab("rapports"); }}
-              className={`h-10 px-3.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-2.5 relative cursor-pointer ${
-                activeTab === "rapports" && !selectedPlayerId
-                  ? "bg-sky-500/15 text-sky-300 border border-sky-500/30 shadow-sm"
-                  : "text-slate-400 hover:text-white hover:bg-slate-800/60"
+              type="button"
+              onClick={() => {
+                setSelectedPlayerId(null);
+                setActiveTab("alerts");
+              }}
+              aria-current={activeTab === "alerts" && !selectedPlayerId ? "page" : undefined}
+              className={`h-full px-3.5 text-sm font-medium whitespace-nowrap inline-flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+                activeTab === "alerts" && !selectedPlayerId
+                  ? "border-[var(--accent-data)] text-[var(--accent-data)]"
+                  : "border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
               }`}
             >
-              <FileText className="w-4 h-4" /> <span className="hidden xs:inline md:inline">Rapports PDF</span>
+              <AlertTriangle className="w-4 h-4" />
+              Alertes
+              {alerts.length > 0 && (
+                <span className="font-mono text-[11px] tabular-nums px-1.5 py-0.5 rounded-full bg-[var(--status-critical-bg)] text-[var(--status-critical)] border border-[var(--status-critical-border)]">
+                  {alerts.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedPlayerId(null);
+                setActiveTab("rapports");
+              }}
+              aria-current={activeTab === "rapports" && !selectedPlayerId ? "page" : undefined}
+              className={`h-full px-3.5 text-sm font-medium whitespace-nowrap inline-flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+                activeTab === "rapports" && !selectedPlayerId
+                  ? "border-[var(--accent-data)] text-[var(--accent-data)]"
+                  : "border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              <FileText className="w-4 h-4" />
+              Rapports PDF
               {rapports.length > 0 && (
-                <span className="ml-auto px-1.5 py-0.5 rounded-full bg-sky-500 text-[10px] font-extrabold text-slate-950">
+                <span className="font-mono text-[11px] tabular-nums px-1.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
                   {rapports.length}
                 </span>
               )}
             </button>
           </nav>
-        </div>
 
-        {/* Bottom Section: Connection status and Logout */}
-        <div className="hidden md:flex flex-col gap-3 w-full border-t border-slate-800/80 pt-5">
-          <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
-            <span className={`w-2 h-2 rounded-full ${
-              connectionStatus === "connected"
-                ? "bg-emerald-400 animate-pulse"
-                : connectionStatus === "connecting"
-                ? "bg-amber-400 animate-pulse"
-                : "bg-red-500"
-            }`} />
-            <span className="text-[11px] font-semibold uppercase text-slate-300 tracking-wider">
-              {connectionStatus === "connected"
-                ? "Serveur Connecté"
-                : connectionStatus === "connecting"
-                ? "Connexion..."
-                : "Déconnecté"}
-            </span>
+          {/* Right Status + Sign Out */}
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="inline-flex items-center gap-2 text-xs text-[var(--ink-secondary)] whitespace-nowrap">
+              <span className={`w-2 h-2 rounded-full ${connDot}`} aria-hidden="true" />
+              <span className="hidden sm:inline">{connText}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="Déconnexion"
+              className="h-9 px-3 rounded-[6px] border border-[var(--border-default)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Déconnexion</span>
+            </button>
           </div>
-
-          <button
-            onClick={handleLogout}
-            className="h-10 w-full px-3.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-all flex items-center gap-2 cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" /> Déconnexion
-          </button>
         </div>
 
-        {/* Mobile logout indicator */}
-        <div className="flex md:hidden items-center gap-2">
-          <button
-            onClick={handleLogout}
-            className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-red-400 transition-all cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
-      </aside>
+        {/* Tablet & Mobile Secondary Tab Bar (< lg) */}
+        <nav
+          aria-label="Navigation mobile et tablette"
+          className="flex lg:hidden border-t border-[var(--border-default)] px-2 bg-[var(--bg-surface)]"
+        >
+          {[
+            { id: "dashboard" as const, label: "Analyse vidéo", count: 0 },
+            { id: "alerts" as const, label: "Alertes", count: alerts.length },
+            { id: "rapports" as const, label: "Rapports", count: rapports.length },
+          ].map((item) => {
+            const active = activeTab === item.id && !selectedPlayerId;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setSelectedPlayerId(null);
+                  setActiveTab(item.id);
+                }}
+                className={`flex-1 py-2.5 text-xs font-medium border-b-2 inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  active
+                    ? "border-[var(--accent-data)] text-[var(--accent-data)]"
+                    : "border-transparent text-[var(--ink-muted)]"
+                }`}
+              >
+                {item.label}
+                {item.count > 0 && (
+                  <span className="font-mono text-[10px] tabular-nums px-1.5 rounded-full bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
 
-      {/* Main Content Pane */}
-      <main className="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto overflow-y-auto md:h-screen">
+      {/* Main Content Container */}
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
         {selectedPlayerId && players[selectedPlayerId] ? (
           <PlayerDetailView
             player={players[selectedPlayerId]}
             onBack={() => setSelectedPlayerId(null)}
-            serverUrl={`http://${serverConfig.ip}:${serverConfig.port}`}
+            serverUrl={serverUrl}
             kaggleData={kaggleData}
           />
         ) : activeTab === "dashboard" ? (
@@ -302,74 +335,105 @@ export default function Home() {
             connectionStatus={connectionStatus}
             onSelectPlayer={(id) => setSelectedPlayerId(id)}
             onTriggerMockEvent={handleTriggerMockEvent}
-            serverUrl={`http://${serverConfig.ip}:${serverConfig.port}`}
+            serverUrl={serverUrl}
             kaggleData={kaggleData}
           />
+        ) : activeTab === "alerts" ? (
+          <AlertsView
+            alerts={alerts}
+            onSelectPlayer={(id) => setSelectedPlayerId(id)}
+            onClearAlert={handleClearAlert}
+          />
         ) : (
-          /* Render signed rapports list */
-          <div className="space-y-6">
-            <div>
-              <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                <FileText className="w-5 h-5 text-sky-400" /> Rapports médicaux cliniques signés
-              </h2>
-              <p className="text-xs text-slate-400 mt-1">Rapports d&apos;incidents archivés et générés par Athlete Shield v3.0</p>
+          /* Medical Reports Clinical Archive Table */
+          <section aria-labelledby="reports-heading" className="space-y-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-4 pb-4 border-b border-[var(--border-default)]">
+              <div>
+                <h1 id="reports-heading" className="text-xl font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
+                  Archives des rapports médicaux
+                </h1>
+                <p className="text-sm text-[var(--ink-secondary)] mt-1">
+                  Bilans biomécaniques générés automatiquement et comptes-rendus signés par le staff médical.
+                </p>
+              </div>
+              <span className="text-xs font-mono tabular-nums px-2.5 py-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]">
+                {rapports.length} {rapports.length > 1 ? "rapports" : "rapport"}
+              </span>
             </div>
 
             {rapports.length === 0 ? (
-              <div className="h-44 flex flex-col items-center justify-center border border-dashed border-slate-800 rounded-2xl bg-[#0d1526]/70 text-slate-400">
-                <FileText className="w-8 h-8 text-slate-600 mb-2" />
-                <p className="text-xs font-semibold">Aucun rapport médical signé ou archivé pour le moment.</p>
+              <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-14 text-center">
+                <FileText className="w-6 h-6 text-[var(--ink-muted)] mx-auto mb-2.5" />
+                <p className="text-sm font-medium text-[var(--ink-primary)]">
+                  Aucun rapport médical archivé
+                </p>
+                <p className="text-xs text-[var(--ink-muted)] mt-1 max-w-md mx-auto">
+                  Un rapport PDF est généré automatiquement à la fin d&apos;une analyse ou lors de la signature d&apos;un dossier clinique.
+                </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {rapports.map((rap, idx) => (
-                  <Card key={idx} className="bg-[#0d1526]/90 border border-slate-800 hover:border-sky-500/40 transition-all p-5 space-y-3 flex flex-col justify-between">
-                    <CardContent className="p-0 space-y-3">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <h4 className="font-bold text-white text-base">{rap.player_name}</h4>
-                          <span className="text-[11px] text-slate-400 font-mono">ID: {rap.player_id}</span>
-                        </div>
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-red-500/15 text-red-300 border border-red-500/30">
-                          {rap.status}
-                        </span>
-                      </div>
-
-                      <div className="space-y-2 text-xs">
-                        <div>
-                          <span className="text-[10px] font-semibold text-slate-400 uppercase">Analyse Biomécanique</span>
-                          <p className="text-[11px] text-slate-200 bg-slate-900/80 p-2.5 rounded-xl border border-slate-800 leading-relaxed mt-1">{rap.description}</p>
-                        </div>
-                        <div>
-                          <span className="text-[10px] font-semibold text-slate-400 uppercase">Remarques du médecin</span>
-                          <p className="text-[11px] text-slate-300 bg-slate-900/80 p-2.5 rounded-xl border border-slate-800 leading-relaxed mt-1">{rap.comments}</p>
-                        </div>
-                        <div>
-                          <span className="text-[10px] font-semibold text-slate-400 uppercase">Plan de traitement</span>
-                          <p className="text-[11px] text-teal-300 bg-teal-500/10 p-2.5 rounded-xl border border-teal-500/20 leading-relaxed whitespace-pre-wrap mt-1">{rap.treatment_plan}</p>
-                        </div>
-                      </div>
-                    </CardContent>
-
-                    <div className="flex justify-between items-center border-t border-slate-800 pt-3 mt-3 text-[11px] text-slate-400">
-                      <span>Médecin: <strong className="text-white">Dr. {rap.doctor_name}</strong></span>
-                      <div className="flex items-center gap-3">
-                        {rap.pdf_url && (
-                          <button
-                            onClick={() => handleDownloadPDF(rap.pdf_url)}
-                            className="text-sky-400 hover:text-sky-300 flex items-center gap-1 font-semibold bg-transparent border-none cursor-pointer transition-colors"
-                          >
-                            <Download className="w-3.5 h-3.5" /> PDF
-                          </button>
-                        )}
-                        <span className="flex items-center gap-1 font-mono text-[10px]"><Clock className="w-3 h-3" /> {rap.timestamp}</span>
-                      </div>
-                    </div>
-                  </Card>
-                ))}
+              <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/60 text-xs font-medium text-[var(--ink-secondary)]">
+                        <th className="py-2.5 px-4">Athlète</th>
+                        <th className="py-2.5 px-4">Verdict</th>
+                        <th className="py-2.5 px-4">Synthèse clinique</th>
+                        <th className="py-2.5 px-4">Médecin</th>
+                        <th className="py-2.5 px-4">Heure</th>
+                        <th className="py-2.5 px-4 text-right">Document</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-default)] text-sm">
+                      {rapports.map((rap, idx) => {
+                        const tone = getStatusTone(rap.status);
+                        return (
+                          <tr key={idx} className="hover:bg-[var(--bg-hover)] transition-colors align-top">
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              <div className="font-medium text-[var(--ink-primary)]">{rap.player_name}</div>
+                              <div className="text-xs font-mono text-[var(--ink-muted)]">{rap.player_id}</div>
+                            </td>
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${getBadgeClasses(tone)}`}>
+                                {getStatusLabel(rap.status)}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 max-w-md">
+                              <p className="text-xs text-[var(--ink-primary)] leading-relaxed whitespace-pre-line">{rap.description}</p>
+                              {rap.comments && (
+                                <p className="text-xs text-[var(--ink-muted)] mt-1 whitespace-pre-line">{rap.comments}</p>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 text-xs text-[var(--ink-secondary)] whitespace-nowrap">
+                              Dr. {rap.doctor_name.replace(/^Dr\.?\s*/i, "")}
+                            </td>
+                            <td className="py-3.5 px-4 font-mono text-xs tabular-nums text-[var(--ink-muted)] whitespace-nowrap">
+                              {rap.timestamp}
+                            </td>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                              {rap.pdf_url ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadPDF(rap.pdf_url!)}
+                                  className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  PDF
+                                </button>
+                              ) : (
+                                <span className="text-xs text-[var(--ink-muted)]">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
-          </div>
+          </section>
         )}
       </main>
     </div>

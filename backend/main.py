@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from fpdf import FPDF
 
 import database as db
+import player_similarity
 import video_metadata
 from video_worker import VideoAnalysisWorker
 
@@ -234,6 +235,24 @@ def get_players_catalog():
     """Return full selectable athlete catalog with club, jersey number, position, and medical history."""
     return list(KAGGLE_HISTORY.values())
 
+@app.get("/players/search")
+def search_historical_players(q: str = "", limit: int = 12):
+    """Search historical player database by name, club, position, or French/English injury term."""
+    return player_similarity.search_players(KAGGLE_HISTORY, query=q, limit=limit)
+
+@app.get("/players/{player_id}/similar")
+def get_similar_players(player_id: str, body_region: str = "none", top_k: int = 4):
+    """Find historically similar players based on injury history, surgeries, position, and active body region."""
+    target = KAGGLE_HISTORY.get(player_id) or {
+        "id": player_id,
+        "name": player_id,
+        "position": "Milieu",
+        "previous_injuries": [],
+        "surgeries": [],
+        "repeated_injury_history": False,
+    }
+    return player_similarity.find_similar_players(target, KAGGLE_HISTORY, active_body_region=body_region, top_k=top_k)
+
 @app.post("/players/custom")
 def create_custom_player(req: CustomPlayerRequest):
     pid = req.name.lower().strip().replace(" ", "_")
@@ -370,6 +389,7 @@ async def process_analysis_dict(data: dict) -> dict:
         player["peak_breakdown"] = data.get("risk_breakdown", [])
         player["peak_evidence"] = data.get("evidence")
         player["peak_features"] = data["features"]
+        player["peak_physics"] = data.get("physics")
         player["incident_detected"] = True
 
     if player.get("incident_detected"):
@@ -379,6 +399,7 @@ async def process_analysis_dict(data: dict) -> dict:
         player["risk_breakdown"] = player.get("peak_breakdown") or data.get("risk_breakdown", [])
         player["evidence"] = player.get("peak_evidence") or data.get("evidence")
         player["features"] = player.get("peak_features") if live_status == "SAFE" else data["features"]
+        player["physics"] = player.get("peak_physics") if live_status == "SAFE" else data.get("physics")
     else:
         player["risk_score"] = live_risk
         player["kinematic_risk_score"] = live_kin
@@ -386,6 +407,23 @@ async def process_analysis_dict(data: dict) -> dict:
         player["risk_breakdown"] = data.get("risk_breakdown", [])
         player["evidence"] = data.get("evidence")
         player["features"] = data["features"]
+        player["physics"] = data.get("physics")
+
+    # Attach similar historical player cohort context (computed from old player database + active body region)
+    active_region = (player.get("evidence") or {}).get("body_region", "none")
+    if not player.get("similar_players") or player.get("_last_sim_region") != active_region:
+        target_prof = KAGGLE_HISTORY.get(player_id) or {
+            "id": player_id,
+            "name": player["name"],
+            "position": player["position"],
+            "previous_injuries": [],
+            "surgeries": [],
+            "repeated_injury_history": False,
+        }
+        sim_res = player_similarity.find_similar_players(target_prof, KAGGLE_HISTORY, active_body_region=active_region, top_k=4)
+        player["similar_players"] = sim_res["similar_players"]
+        player["cohort_recurrence_pct"] = sim_res["cohort_recurrence_pct"]
+        player["_last_sim_region"] = active_region
 
     player["live_status"] = live_status
     player["live_risk_score"] = live_risk

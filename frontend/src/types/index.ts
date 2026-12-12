@@ -62,6 +62,32 @@ export interface EvidenceRecord {
   identity_status: "CONFIRMED" | "ATHLETE_IDENTITY_UNCERTAIN";
 }
 
+export interface PhysicsMetrics {
+  acceleration_mps2: number;
+  deceleration_g: number;
+  knee_angular_velocity_dps: number;
+  knee_angular_accel_rads2: number;
+  impact_power_w: number;
+  estimated_knee_torque_nm: number;
+  trunk_lean_deg: number;
+  fppa_valgus_deg: number;
+  robinson_si_pct: number;
+  mechanical_strain_index: number;
+}
+
+export interface SimilarPlayer {
+  id: string;
+  name: string;
+  club: string;
+  position: string;
+  jersey_number: number;
+  similarity_pct: number;
+  shared_factors: string[];
+  previous_injuries: string[];
+  surgeries: string[];
+  repeated_injury_history: boolean;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -75,6 +101,9 @@ export interface Player {
   track_id?: number;
   active_tracks?: number;
   evidence?: EvidenceRecord;
+  physics?: PhysicsMetrics;
+  similar_players?: SimilarPlayer[];
+  cohort_recurrence_pct?: number;
   history: HistoryEntry[];
   features?: FrameFeatures;
   medical_matches?: string[];

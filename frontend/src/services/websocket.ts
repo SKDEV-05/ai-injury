@@ -1,3 +1,15 @@
+export interface WebSocketMessage {
+  type: string;
+  players?: unknown[];
+  alerts?: unknown[];
+  rapports?: unknown[];
+  player_id?: string;
+  data?: unknown;
+  alert?: unknown;
+  rapport?: unknown;
+  message?: string;
+}
+
 class WebSocketService {
   private ws: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -6,7 +18,7 @@ class WebSocketService {
 
   connect(
     url: string,
-    onMessage: (message: any) => void,
+    onMessage: (message: WebSocketMessage) => void,
     onStatusChange: (status: "disconnected" | "connecting" | "connected") => void
   ) {
     this.manualDisconnect = false;
@@ -16,7 +28,7 @@ class WebSocketService {
 
   private _open(
     url: string,
-    onMessage: (message: any) => void,
+    onMessage: (message: WebSocketMessage) => void,
     onStatusChange: (status: "disconnected" | "connecting" | "connected") => void
   ) {
     if (this.ws) {
@@ -69,7 +81,7 @@ class WebSocketService {
 
   private scheduleReconnect(
     url: string,
-    onMessage: (message: any) => void,
+    onMessage: (message: WebSocketMessage) => void,
     onStatusChange: (status: "disconnected" | "connecting" | "connected") => void
   ) {
     this.clearReconnect();
