@@ -1,0 +1,120 @@
+{
+  "pose_backend": "tasks",
+  "total_scenarios": 5,
+  "scenario_accuracy_pct": 60.0,
+  "overall_avg_fps": 4.6,
+  "overall_latency_ms": 216.5,
+  "status_flickers_baseline": 149,
+  "status_flickers_ours": 41,
+  "flicker_reduction_pct": 72.5,
+  "scenarios": [
+    {
+      "id": "hafidi_acl",
+      "player_name": "Abdelilah Hafidi",
+      "club": "Raja Club Athletic",
+      "video": "hafidi_injury.mp4",
+      "frames_analyzed": 180,
+      "pose_coverage_pct": 77.8,
+      "avg_fps": 3.8,
+      "latency_ms": 263.7,
+      "peak_risk_ours": 1.0,
+      "peak_risk_baseline": 1.0,
+      "min_knee_angle": 7.4,
+      "anomalies_detected": [
+        "Genou instable",
+        "Protection épaule",
+        "Épaule inclinée"
+      ],
+      "status_flickers_ours": 12,
+      "status_flickers_baseline": 44,
+      "expected_injury": true,
+      "predicted_injury": true
+    },
+    {
+      "id": "benhalib_acl",
+      "player_name": "Mahmoud Benhalib",
+      "club": "Raja Club Athletic",
+      "video": "benhalib_injury.mp4",
+      "frames_analyzed": 180,
+      "pose_coverage_pct": 80.0,
+      "avg_fps": 4.2,
+      "latency_ms": 237.9,
+      "peak_risk_ours": 0.7,
+      "peak_risk_baseline": 1.0,
+      "min_knee_angle": 95.1,
+      "anomalies_detected": [
+        "Arrêt brutal",
+        "Chute",
+        "Protection épaule",
+        "Épaule inclinée"
+      ],
+      "status_flickers_ours": 8,
+      "status_flickers_baseline": 26,
+      "expected_injury": true,
+      "predicted_injury": true
+    },
+    {
+      "id": "salah_shoulder",
+      "player_name": "Mohamed Salah",
+      "club": "Liverpool FC",
+      "video": "salah_injury.mp4",
+      "frames_analyzed": 180,
+      "pose_coverage_pct": 91.7,
+      "avg_fps": 4.4,
+      "latency_ms": 229.3,
+      "peak_risk_ours": 1.0,
+      "peak_risk_baseline": 1.0,
+      "min_knee_angle": 23.4,
+      "anomalies_detected": [
+        "Boiterie",
+        "Genou instable",
+        "Protection épaule",
+        "Épaule inclinée"
+      ],
+      "status_flickers_ours": 12,
+      "status_flickers_baseline": 44,
+      "expected_injury": true,
+      "predicted_injury": true
+    },
+    {
+      "id": "neymar_ankle_knee",
+      "player_name": "Neymar Jr",
+      "club": "Santos FC",
+      "video": "neymar_jr.mp4",
+      "frames_analyzed": 180,
+      "pose_coverage_pct": 0.6,
+      "avg_fps": 8.2,
+      "latency_ms": 121.4,
+      "peak_risk_ours": 0.0,
+      "peak_risk_baseline": 0.0,
+      "min_knee_angle": 148.9,
+      "anomalies_detected": [],
+      "status_flickers_ours": 0,
+      "status_flickers_baseline": 0,
+      "expected_injury": true,
+      "predicted_injury": false
+    },
+    {
+      "id": "normal_run",
+      "player_name": "Athlète Contrôle (Course)",
+      "club": "Botola Pro Test",
+      "video": "run_test.mp4",
+      "frames_analyzed": 180,
+      "pose_coverage_pct": 98.3,
+      "avg_fps": 4.3,
+      "latency_ms": 230.4,
+      "peak_risk_ours": 1.0,
+      "peak_risk_baseline": 0.95,
+      "min_knee_angle": 14.8,
+      "anomalies_detected": [
+        "Boiterie",
+        "Genou instable",
+        "Épaule inclinée"
+      ],
+      "status_flickers_ours": 9,
+      "status_flickers_baseline": 35,
+      "expected_injury": false,
+      "predicted_injury": true
+    }
+  ]
+}

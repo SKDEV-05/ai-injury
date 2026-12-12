@@ -1,17 +1,33 @@
-PlayerName,PreviousInjuries,Surgeries,RepeatedInjuryHistory
-Abdelilah Hafidi,acl_tear|knee_instability|thigh_muscle_strain,acl_surgery|knee_surgery,True
-Lionel Messi,knee_instability|limping|hamstring_tear,knee_surgery,True
-Cristiano Ronaldo,knee_instability|ankle_sprain,knee_surgery,True
-Neymar Jr,ankle_sprain|metatarsal_fracture|acl_tear,ankle_surgery|acl_surgery,True
-Kevin De Bruyne,hamstring_tear|facial_fracture|knee_instability,facial_surgery,True
-Virgil van Dijk,acl_tear|knee_instability,acl_surgery,False
-Sergio Ramos,calf_strain|shoulder_dislocation,shoulder_surgery,True
-Erling Haaland,hip_flexor_strain|muscle_fatigue,None,False
-Kylian Mbappe,ankle_sprain|calf_strain,None,False
-Paul Pogba,knee_instability|meniscus_tear|ankle_sprain,meniscus_surgery,True
-Gareth Bale,calf_strain|knee_instability|ankle_sprain,ankle_surgery,True
-Marco Reus,acl_tear|ankle_sprain|knee_instability,acl_surgery,True
-Eden Hazard,ankle_fracture|hamstring_strain,ankle_surgery,True
-Zlatan Ibrahimovic,acl_tear|knee_instability,acl_surgery,True
-Ansu Fati,meniscus_tear|hamstring_strain,meniscus_surgery,True
-Ousmane Dembele,hamstring_tear|thigh_muscle_rupture,hamstring_surgery,True
+PlayerName,PreviousInjuries,Surgeries,RepeatedInjuryHistory,Club,JerseyNumber,Position
+Abdelilah Hafidi,acl_tear|knee_instability|thigh_muscle_strain,acl_surgery|knee_surgery,True,Raja Club Athletic,18,Milieu Offensif
+Mahmoud Benhalib,acl_tear|knee_instability|meniscus_tear,acl_surgery|knee_surgery,True,Raja Club Athletic,10,Attaquant
+Anas Zniti,shoulder_dislocation|shoulder_instability,None,False,Raja Club Athletic,1,Gardien de but
+Yousri Bouzok,hamstring_strain|ankle_sprain,None,False,Raja Club Athletic,7,Ailier Droit
+Yahya Jabrane,knee_instability|calf_strain,None,False,Wydad Athletic Club,5,Milieu Défensif
+Ayoub El Amloud,hamstring_tear|ankle_sprain,None,True,Wydad Athletic Club,22,Arrière Droit
+Jamal Harkass,ankle_sprain|knee_instability,None,False,Wydad Athletic Club,4,Défenseur Central
+Mohamed Hrimat,thigh_muscle_strain|muscle_fatigue,None,False,AS FAR Rabat,34,Milieu Central
+Amine Zouhzouh,ankle_sprain|calf_strain,None,False,AS FAR Rabat,10,Milieu Offensif
+Issoufou Dayo,knee_instability|hamstring_strain,None,False,RS Berkane,4,Défenseur Central
+Youssef Mehri,ankle_sprain|thigh_muscle_strain,None,False,RS Berkane,11,Ailier Gauche
+Achraf Dari,acl_tear|knee_instability|ankle_sprain,acl_surgery,True,Équipe Nationale Maroc,20,Défenseur Central
+Nayef Aguerd,ankle_sprain|thigh_muscle_strain,ankle_surgery,True,Équipe Nationale Maroc,5,Défenseur Central
+Azzedine Ounahi,toe_fracture|hamstring_strain,None,False,Équipe Nationale Maroc,8,Milieu Central
+Sofyan Amrabat,back_strain|muscle_fatigue,None,False,Équipe Nationale Maroc,4,Milieu Défensif
+Noussair Mazraoui,hamstring_tear|calf_strain,None,True,Équipe Nationale Maroc,3,Arrière Latéral
+Mohamed Salah,shoulder_dislocation|shoulder_instability,None,False,Liverpool FC,11,Ailier Droit
+Lionel Messi,knee_instability|limping|hamstring_tear,knee_surgery,True,Inter Miami,10,Attaquant
+Cristiano Ronaldo,knee_instability|ankle_sprain,knee_surgery,True,Al-Nassr,7,Attaquant
+Neymar Jr,ankle_sprain|metatarsal_fracture|acl_tear,ankle_surgery|acl_surgery,True,Santos FC,10,Ailier Gauche
+Kevin De Bruyne,hamstring_tear|facial_fracture|knee_instability,facial_surgery,True,Manchester City,17,Milieu Offensif
+Virgil van Dijk,acl_tear|knee_instability,acl_surgery,False,Liverpool FC,4,Défenseur Central
+Sergio Ramos,calf_strain|shoulder_dislocation,shoulder_surgery,True,Sevilla FC,4,Défenseur Central
+Erling Haaland,hip_flexor_strain|muscle_fatigue,None,False,Manchester City,9,Avant-Centre
+Kylian Mbappe,ankle_sprain|calf_strain,None,False,Real Madrid,9,Attaquant
+Paul Pogba,knee_instability|meniscus_tear|ankle_sprain,meniscus_surgery,True,Juventus,10,Milieu Central
+Gareth Bale,calf_strain|knee_instability|ankle_sprain,ankle_surgery,True,Retraité,11,Ailier
+Marco Reus,acl_tear|ankle_sprain|knee_instability,acl_surgery,True,LA Galaxy,11,Milieu Offensif
+Eden Hazard,ankle_fracture|hamstring_strain,ankle_surgery,True,Retraité,7,Ailier
+Zlatan Ibrahimovic,acl_tear|knee_instability,acl_surgery,True,Retraité,11,Avant-Centre
+Ansu Fati,meniscus_tear|hamstring_strain,meniscus_surgery,True,FC Barcelone,10,Ailier
+Ousmane Dembele,hamstring_tear|thigh_muscle_rupture,hamstring_surgery,True,Paris SG,10,Ailier

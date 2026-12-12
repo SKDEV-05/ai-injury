@@ -104,6 +104,12 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
     : `Des indicateurs élevés de surcharge articulaire ont été détectés. Le niveau de risque maximal a atteint ${peakRiskPct}%.`;
 
   // Dynamic calculation for the 8 Advanced Widgets
+  const formatOffsetDateFr = (daysAhead: number) => {
+    const dt = new Date(Date.now() + daysAhead * 86400000);
+    const months = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
+    return `${dt.getDate()} ${months[dt.getMonth()]} ${dt.getFullYear()}`;
+  };
+
   const getRecoveryMetrics = () => {
     const isKneeJoint = f.unstable_knee_detected || f.limp_detected;
     if (player.status === "CRITICAL" || player.status === "OUT (INJURED)" || player.status === "RED") {
@@ -112,8 +118,8 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
           healthScore: 12,
           recoveryDuration: "8 mois",
           confidenceScore: 91,
-          returnTraining: "15 Octobre 2026",
-          returnMatch: "15 Novembre 2026",
+          returnTraining: formatOffsetDateFr(180),
+          returnMatch: formatOffsetDateFr(240),
           earlyReturnRisk: 85,
           physioProgress: 5,
           rehabPhases: [
@@ -121,7 +127,7 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
             { period: "Mois 2", desc: "Marche normale sans béquilles, flexion à 120°" },
             { period: "Mois 3", desc: "Proprioception active, presse légère & natation" },
             { period: "Mois 4-5", desc: "Course rectiligne progressive sur pelouse" },
-            { period: "Mois 6-7", desc: "Agilité Raja, pivots légers & échelle de rythme" },
+            { period: "Mois 6-7", desc: "Agilité, pivots légers & échelle de rythme" },
             { period: "Mois 8-9", desc: "Intégration collective avec contact & matchs" }
           ],
           workload: "Mois 1: 0% | Mois 2-3: 20% | Mois 4-5: 50% | Mois 6-7: 75% | Mois 8-9: 100%",
@@ -139,8 +145,8 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
           healthScore: 45,
           recoveryDuration: "3 semaines",
           confidenceScore: 85,
-          returnTraining: "25 Juin 2026",
-          returnMatch: "02 Juillet 2026",
+          returnTraining: formatOffsetDateFr(14),
+          returnMatch: formatOffsetDateFr(21),
           earlyReturnRisk: 38,
           physioProgress: 25,
           rehabPhases: [
@@ -164,8 +170,8 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
         healthScore: 65,
         recoveryDuration: "5 semaines",
         confidenceScore: 88,
-        returnTraining: "05 Juillet 2026",
-        returnMatch: "15 Juillet 2026",
+        returnTraining: formatOffsetDateFr(25),
+        returnMatch: formatOffsetDateFr(35),
         earlyReturnRisk: 42,
         physioProgress: 40,
         rehabPhases: [
@@ -188,8 +194,8 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
         healthScore: 80,
         recoveryDuration: "10 jours",
         confidenceScore: 90,
-        returnTraining: "12 Juin 2026",
-        returnMatch: "17 Juin 2026",
+        returnTraining: formatOffsetDateFr(5),
+        returnMatch: formatOffsetDateFr(10),
         earlyReturnRisk: 15,
         physioProgress: 70,
         rehabPhases: [
@@ -202,7 +208,7 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
           { name: "Glaçage & Repos", done: true },
           { name: "Amplitude articulaire", done: true },
           { name: "Course progressive", done: true },
-          { name: "Tests d'appuis Raja", done: false },
+          { name: "Tests d'appuis terrain", done: false },
           { name: "Feu Vert Médical", done: false }
         ]
       };
@@ -225,7 +231,7 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
           { name: "Symétrie de Foulée (100%)", done: true },
           { name: "Force Musculaire", done: true },
           { name: "Tests Cardio validés", done: true },
-          { name: "Compétition Raja", done: true }
+          { name: "Apte Compétition", done: true }
         ]
       };
     }
@@ -308,17 +314,13 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div className="flex-1 flex items-center gap-3">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={`${serverUrl}/static/hafidi_injury_image.png`}
-            alt={player.name}
-            className="w-12 h-12 rounded-xl object-cover border border-slate-200 shadow-md hidden sm:block"
-            onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
-          />
+          <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-sky-600 to-teal-500 text-white font-extrabold flex items-center justify-center text-sm shadow-md shrink-0">
+            #{player.number}
+          </div>
           <div>
             <h2 className="text-xl font-extrabold text-slate-900">{player.name}</h2>
             <p className="text-xs text-slate-500 font-semibold">
-              Identifiant : {player.id} | #{player.number} | {player.position}
+              Identifiant : {player.id} | #{player.number} | {player.position} | {player.club || "Botola Pro"}
             </p>
           </div>
         </div>
@@ -343,7 +345,15 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
           <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex flex-col justify-between">
             <span className="text-[9px] font-bold text-slate-400 uppercase">Blessure Détectée</span>
             <span className="text-xs font-black text-slate-800 leading-tight mt-1">
-              {player.status === "SAFE" ? "Aucune" : f.unstable_knee_detected || f.limp_detected ? "Entorse Genou (LCA)" : "Trauma Épaule"}
+              {player.status === "SAFE" || player.status === "GREEN"
+                ? "Aucune"
+                : f.unstable_knee_detected || f.limp_detected
+                ? "Entorse Genou (LCA)"
+                : f.shoulder_tilt_detected || f.shoulder_guarding_detected
+                ? "Trauma Épaule"
+                : f.fall_detected
+                ? "Chute / Impact"
+                : "Surcharge Articulaire"}
             </span>
           </div>
           <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex flex-col justify-between">
@@ -676,7 +686,7 @@ export default function PlayerDetailView({ player, onBack, serverUrl, kaggleData
               <CardContent className="p-0 relative bg-slate-950 aspect-video flex items-center justify-center">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={player.injury_image_url}
+                  src={player.injury_image_url.startsWith("http") ? player.injury_image_url : `${serverUrl}${player.injury_image_url}`}
                   alt="Capture de blessure par l'IA"
                   className="max-w-full max-h-full object-contain select-none"
                 />
