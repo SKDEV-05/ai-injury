@@ -11,6 +11,9 @@ import { Player, AlertEntry, ServerConfig } from "../types";
 export interface KagglePlayer {
   name: string;
   id: string;
+  club?: string;
+  jersey_number?: number;
+  position?: string;
   previous_injuries: string[];
   surgeries: string[];
   repeated_injury_history: boolean;

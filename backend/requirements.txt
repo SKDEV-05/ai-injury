@@ -1,6 +1,7 @@
 fastapi
 uvicorn
 websockets
+python-multipart
 opencv-python
 numpy
 mediapipe

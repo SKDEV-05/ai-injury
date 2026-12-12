@@ -6,11 +6,15 @@ import sys
 import shutil
 import json
 from datetime import datetime
-from typing import Dict, List, Set
+from typing import Dict, List, Optional, Set
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel
 from fpdf import FPDF
+
+import database as db
+from video_worker import VideoAnalysisWorker
 
 # Setup Logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -60,6 +64,7 @@ class FrameFeatures(BaseModel):
     ankle_angle_right: float
     speed: float
     imbalance: float
+    asymmetry_index: float = 0.0
     limp_detected: bool
     sudden_stop_detected: bool
     fall_detected: bool
@@ -69,14 +74,18 @@ class FrameFeatures(BaseModel):
 
 class AnalysisReport(BaseModel):
     player_id: str
-    player_name: str = None
+    player_name: Optional[str] = None
     player_number: int = 0
     player_position: str = "Unknown"
+    club: str = "Botola Pro"
     risk_score: float
     status: str
     timestamp: str
     features: FrameFeatures
     medical_matches: list[str] = []
+    risk_breakdown: list[dict] = []
+    fps: float = 0.0
+    latency_ms: float = 0.0
 
 class CustomEvent(BaseModel):
     player_id: str
@@ -87,11 +96,23 @@ class CustomEvent(BaseModel):
 
 class StartAnalysisRequest(BaseModel):
     source: str
-    player_id: str = "P001"
-    player_name: str = "Alex Rivera"
-    player_number: int = 10
-    player_position: str = "Midfielder"
+    player_id: str = "abdelilah_hafidi"
+    player_name: str = "Abdelilah Hafidi"
+    player_number: int = 18
+    player_position: str = "Milieu Offensif"
+    club: str = "Raja Club Athletic"
     simulate: bool = False
+    target_color: str = "auto"
+    loop_video: bool = False
+
+class CustomPlayerRequest(BaseModel):
+    name: str
+    club: str = "Botola Pro"
+    jersey_number: int = 10
+    position: str = "Milieu"
+    previous_injuries: list[str] = []
+    surgeries: list[str] = []
+    repeated_injury_history: bool = False
 
 class MedicalRapport(BaseModel):
     player_id: str
@@ -102,7 +123,7 @@ class MedicalRapport(BaseModel):
     treatment_plan: str
     comments: str
     timestamp: str
-    pdf_url: str = None
+    pdf_url: Optional[str] = None
     recovery_duration: str = ""
     confidence_score: int = 0
     return_training_date: str = ""
@@ -112,19 +133,25 @@ class MedicalRapport(BaseModel):
     workload_progression: str = ""
     health_score: int = 100
 
-# Global process tracker
+# Initialize SQLite persistence & in-process video worker
+db.init_db()
+video_worker = VideoAnalysisWorker()
+
+# Global process tracker (legacy fallback)
 analysis_process = None
 
-# In-memory database of players (started empty, populated dynamically by the AI stream)
+# In-memory database of active session players
 PLAYERS_DB = {}
 
-# Signed medical rapports database
-RAPPORTS_DB = []
+# Signed medical rapports & alerts loaded from SQLite
+RAPPORTS_DB = db.list_reports(limit=100)
+ALERTS_LOG = db.list_alerts(limit=100)
 
-# Load Kaggle football injuries database
+# Load Kaggle + Botola Pro football injuries database
 KAGGLE_HISTORY = {}
 def load_kaggle_database():
     csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kaggle_football_injuries.csv")
+    KAGGLE_HISTORY.clear()
     if os.path.exists(csv_path):
         import csv
         try:
@@ -133,21 +160,25 @@ def load_kaggle_database():
                 for row in reader:
                     pid = row['PlayerName'].lower().replace(" ", "_")
                     KAGGLE_HISTORY[pid] = {
+                        "id": pid,
                         "name": row['PlayerName'],
+                        "club": row.get('Club', 'Football Pro'),
+                        "jersey_number": int(row.get('JerseyNumber', 0) or 0),
+                        "position": row.get('Position', 'Milieu'),
                         "previous_injuries": row['PreviousInjuries'].split("|") if row['PreviousInjuries'] != "None" else [],
                         "surgeries": row['Surgeries'].split("|") if row['Surgeries'] != "None" else [],
-                        "repeated_injury_history": row['RepeatedInjuryHistory']
+                        "repeated_injury_history": row['RepeatedInjuryHistory'].lower() == "true"
                     }
-            logger.info(f"Successfully loaded {len(KAGGLE_HISTORY)} player histories from Kaggle dataset.")
+            logger.info(f"Successfully loaded {len(KAGGLE_HISTORY)} player histories from dataset.")
         except Exception as e:
-            logger.error(f"Error loading Kaggle dataset: {e}")
+            logger.error(f"Error loading dataset: {e}")
     else:
-        logger.warning(f"Kaggle football injuries dataset not found at {csv_path}")
+        logger.warning(f"Football injuries dataset not found at {csv_path}")
+
+    for cp in db.list_custom_players():
+        KAGGLE_HISTORY[cp["id"]] = cp
 
 load_kaggle_database()
-
-# Alert buffer for UI log
-ALERTS_LOG = []
 
 # WebSocket Connections
 class ConnectionManager:
@@ -194,22 +225,137 @@ def read_root():
 
 @app.get("/kaggle-data")
 def get_kaggle_data():
-    """Serve the full Kaggle football injuries dataset as JSON for the frontend."""
-    csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kaggle_football_injuries.csv")
-    result = []
-    if os.path.exists(csv_path):
-        import csv
-        with open(csv_path, newline='', encoding='utf-8') as csvfile:
-            reader = csv.DictReader(csvfile)
-            for row in reader:
-                result.append({
-                    "name": row['PlayerName'],
-                    "id": row['PlayerName'].lower().replace(" ", "_"),
-                    "previous_injuries": row['PreviousInjuries'].split("|") if row['PreviousInjuries'] != "None" else [],
-                    "surgeries": row['Surgeries'].split("|") if row['Surgeries'] != "None" else [],
-                    "repeated_injury_history": row['RepeatedInjuryHistory'].lower() == "true"
-                })
-    return result
+    """Serve the full football injuries dataset (Botola Pro + International) as JSON."""
+    return list(KAGGLE_HISTORY.values())
+
+@app.get("/players/catalog")
+def get_players_catalog():
+    """Return full selectable athlete catalog with club, jersey number, position, and medical history."""
+    return list(KAGGLE_HISTORY.values())
+
+@app.post("/players/custom")
+def create_custom_player(req: CustomPlayerRequest):
+    pid = req.name.lower().strip().replace(" ", "_")
+    entry = {
+        "id": pid,
+        "name": req.name.strip(),
+        "club": req.club.strip(),
+        "jersey_number": req.jersey_number,
+        "position": req.position.strip(),
+        "previous_injuries": req.previous_injuries,
+        "surgeries": req.surgeries,
+        "repeated_injury_history": req.repeated_injury_history,
+    }
+    db.upsert_custom_player(entry)
+    KAGGLE_HISTORY[pid] = entry
+    return {"status": "success", "player": entry}
+
+@app.get("/presets")
+def get_demo_presets():
+    """Return offline-ready demonstration scenarios mapped to local MP4 clips."""
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        {
+            "id": "hafidi_acl",
+            "label": "Abdelilah Hafidi — Raja CA (Rupture LCA)",
+            "source": "hafidi_injury.mp4",
+            "player_id": "abdelilah_hafidi",
+            "player_name": "Abdelilah Hafidi",
+            "player_number": 18,
+            "player_position": "Milieu Offensif",
+            "club": "Raja Club Athletic",
+            "target_color": "green",
+            "avatar_url": "/static/hafidi_image.webp",
+            "tag": "Botola Pro • Genou / LCA",
+        },
+        {
+            "id": "benhalib_acl",
+            "label": "Mahmoud Benhalib — Raja CA (Trauma Genou)",
+            "source": "benhalib_injury.mp4",
+            "player_id": "mahmoud_benhalib",
+            "player_name": "Mahmoud Benhalib",
+            "player_number": 10,
+            "player_position": "Attaquant",
+            "club": "Raja Club Athletic",
+            "target_color": "auto",
+            "avatar_url": "",
+            "tag": "Botola Pro • Genou / Ménisque",
+        },
+        {
+            "id": "salah_shoulder",
+            "label": "Mohamed Salah — Trauma Épaule",
+            "source": "salah_injury.mp4",
+            "player_id": "mohamed_salah",
+            "player_name": "Mohamed Salah",
+            "player_number": 11,
+            "player_position": "Ailier Droit",
+            "club": "Liverpool FC",
+            "target_color": "auto",
+            "avatar_url": "/static/salah_injury.jpeg",
+            "tag": "Épaule • Chute & Protection",
+        },
+        {
+            "id": "neymar_ankle",
+            "label": "Neymar Jr — Instabilité Cheville/Genou",
+            "source": "neymar_jr.mp4",
+            "player_id": "neymar_jr",
+            "player_name": "Neymar Jr",
+            "player_number": 10,
+            "player_position": "Ailier Gauche",
+            "club": "Santos FC",
+            "target_color": "yellow",
+            "avatar_url": "",
+            "tag": "Cheville / Genou",
+        },
+        {
+            "id": "normal_run",
+            "label": "Course Normale — Contrôle Sain (Baseline)",
+            "source": "run_test.mp4",
+            "player_id": "achraf_dari",
+            "player_name": "Achraf Dari (Contrôle)",
+            "player_number": 20,
+            "player_position": "Défenseur Central",
+            "club": "Équipe Nationale Maroc",
+            "target_color": "auto",
+            "avatar_url": "",
+            "tag": "Contrôle Sain • 0 Blessure",
+        },
+    ]
+    return [c for c in candidates if os.path.exists(os.path.join(base_dir, c["source"]))]
+
+@app.get("/benchmark")
+def get_benchmark_results():
+    """Return latest evaluation metrics across all local football injury clips."""
+    bench_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "benchmark_results.json")
+    if os.path.exists(bench_file):
+        with open(bench_file, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {"error": "Benchmark not yet generated. Run benchmark.py first.", "scenarios": []}
+
+@app.get("/stream/live")
+def stream_live_mjpeg():
+    """Zero-disk MJPEG live video stream with MediaPipe skeleton & biomechanical HUD."""
+    def frame_generator():
+        while True:
+            jpeg = video_worker.get_latest_jpeg()
+            if jpeg is None:
+                if not video_worker.is_running:
+                    jpeg = video_worker.get_idle_jpeg()
+                else:
+                    time.sleep(0.03)
+                    continue
+            yield (
+                b"--frame\r\n"
+                b"Content-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
+            )
+            time.sleep(0.033 if video_worker.is_running else 0.25)
+
+    import time
+    return StreamingResponse(
+        frame_generator(),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
 
 @app.get("/players")
 def get_players():
@@ -225,73 +371,85 @@ def get_player(player_id: str):
 def get_alerts():
     return ALERTS_LOG
 
-@app.post("/analyze")
-async def analyze_frame(report: AnalysisReport):
-    player_id = report.player_id
+async def process_analysis_dict(data: dict) -> dict:
+    """Shared telemetry processor for both in-process worker and HTTP /analyze endpoint."""
+    player_id = data["player_id"]
     if player_id not in PLAYERS_DB:
-        # If new player, initialize with dynamic details
         PLAYERS_DB[player_id] = {
             "id": player_id,
-            "name": report.player_name or f"Player {player_id}",
-            "position": report.player_position or "Unknown",
-            "number": report.player_number or 0,
-            "status": "GREEN",
+            "name": data.get("player_name") or f"Player {player_id}",
+            "position": data.get("player_position") or "Unknown",
+            "number": data.get("player_number") or 0,
+            "club": data.get("club") or KAGGLE_HISTORY.get(player_id, {}).get("club", "Botola Pro"),
+            "status": "SAFE",
             "risk_score": 0.0,
             "history": [],
-            "features": {}
+            "features": {},
+            "risk_breakdown": [],
+            "fps": 0.0,
+            "latency_ms": 0.0,
         }
-    
+
     player = PLAYERS_DB[player_id]
-    old_status = player.get("status", "GREEN")
-    player["risk_score"] = report.risk_score
-    player["status"] = report.status
-    player["features"] = report.features.dict()
-    player["medical_matches"] = report.medical_matches
-    
-    # Store injury image URL if RED, CRITICAL, or OUT (INJURED) risk is detected
-    if report.status in ["RED", "CRITICAL", "OUT (INJURED)"]:
-        player["injury_image_url"] = f"http://localhost:8050/static/injury_{player_id}.jpg?t={int(datetime.utcnow().timestamp())}"
-    
-    # Append to history, maintain size limit
+    old_status = player.get("status", "SAFE")
+    player["risk_score"] = data["risk_score"]
+    player["status"] = data["status"]
+    player["features"] = data["features"]
+    player["medical_matches"] = data.get("medical_matches", [])
+    player["risk_breakdown"] = data.get("risk_breakdown", [])
+    player["fps"] = data.get("fps", 0.0)
+    player["latency_ms"] = data.get("latency_ms", 0.0)
+
+    if data["status"] in ["RED", "CRITICAL", "HIGH RISK", "OUT (INJURED)"]:
+        img_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", f"injury_{player_id}.jpg")
+        if os.path.exists(img_path):
+            player["injury_image_url"] = f"/static/injury_{player_id}.jpg?t={int(datetime.utcnow().timestamp())}"
+
     history_entry = {
-        "timestamp": report.timestamp,
-        "risk_score": report.risk_score,
-        "status": report.status
+        "timestamp": data["timestamp"],
+        "risk_score": data["risk_score"],
+        "status": data["status"],
     }
     player["history"].append(history_entry)
     if len(player["history"]) > 50:
         player["history"].pop(0)
 
-    # Broadcast update via WebSockets
-    payload = {
+    await manager.broadcast({
         "type": "PLAYER_UPDATE",
         "player_id": player_id,
-        "data": player
-    }
-    await manager.broadcast(payload)
+        "data": player,
+    })
 
-    # If critical / red / out, AND there is a status transition, add to alerts log and broadcast alert
-    if report.status in ["RED", "CRITICAL", "OUT (INJURED)"] and report.status != old_status:
+    if data["status"] in ["RED", "CRITICAL", "HIGH RISK", "OUT (INJURED)"] and data["status"] != old_status:
+        feats = FrameFeatures(**data["features"])
         alert_entry = {
-            "id": f"A{int(datetime.utcnow().timestamp())}",
+            "id": f"A{int(datetime.utcnow().timestamp() * 1000)}",
             "player_id": player_id,
             "player_name": player["name"],
-            "risk_score": report.risk_score,
-            "status": report.status,
-            "timestamp": report.timestamp,
-            "description": get_risk_description(report.features)
+            "risk_score": data["risk_score"],
+            "status": data["status"],
+            "timestamp": data["timestamp"],
+            "description": get_risk_description(feats),
         }
         ALERTS_LOG.insert(0, alert_entry)
         if len(ALERTS_LOG) > 100:
             ALERTS_LOG.pop()
+        db.save_alert(alert_entry)
 
-        alert_payload = {
+        await manager.broadcast({
             "type": "INJURY_ALERT",
-            "alert": alert_entry
-        }
-        await manager.broadcast(alert_payload)
+            "alert": alert_entry,
+        })
 
-    return {"status": "success", "player_status": report.status, "risk_score": report.risk_score}
+    return {"status": "success", "player_status": data["status"], "risk_score": data["risk_score"]}
+
+@app.post("/analyze")
+async def analyze_frame(report: AnalysisReport):
+    return await process_analysis_report_model(report)
+
+async def process_analysis_report_model(report: AnalysisReport):
+    data = report.dict()
+    return await process_analysis_dict(data)
 
 @app.post("/event")
 async def trigger_event(event: CustomEvent):
@@ -343,7 +501,7 @@ async def trigger_event(event: CustomEvent):
             "shoulder_tilt_detected": True,
             "shoulder_guarding_detected": True
         }
-        player["injury_image_url"] = f"http://localhost:8050/static/injury_{player_id}.jpg?t={int(datetime.utcnow().timestamp())}"
+        player["injury_image_url"] = f"/static/injury_{player_id}.jpg?t={int(datetime.utcnow().timestamp())}"
         
         # Draw a beautiful mock skeleton overlay to simulate an image freeze frame
         try:
@@ -1265,145 +1423,37 @@ def generate_pdf_rapport(rapport_dict, filename):
         except Exception:
             pass
 
-@app.post("/start-analysis")
-async def start_analysis(req: StartAnalysisRequest):
-    global analysis_process
-    
-    # Terminate any running process
-    if analysis_process and analysis_process.poll() is None:
-        logger.info("Terminating existing pose analyzer process...")
-        try:
-            analysis_process.terminate()
-            analysis_process.wait(timeout=2)
-        except Exception as e:
-            logger.error(f"Error terminating process: {e}")
-            try:
-                analysis_process.kill()
-            except Exception:
-                pass
-        analysis_process = None
-
-    # Clear memory databases
-    PLAYERS_DB.clear()
-    ALERTS_LOG.clear()
-    RAPPORTS_DB.clear()
-
-    # Clear old image files in static directory
-    static_dir = "static"
-    if os.path.exists(static_dir):
-        for filename in os.listdir(static_dir):
-            if filename.endswith(".jpg") or filename.endswith(".png"):
-                file_path = os.path.join(static_dir, filename)
-                try:
-                    os.unlink(file_path)
-                    logger.info(f"Deleted old image file: {file_path}")
-                except Exception as e:
-                    logger.error(f"Error deleting file {file_path}: {e}")
-
-    # Broadcast clean snapshot to all clients to clear their states immediately
-    try:
-        await manager.broadcast({
-            "type": "SNAPSHOT",
-            "players": [],
-            "alerts": [],
-            "rapports": []
-        })
-    except Exception as e:
-        logger.error(f"Error broadcasting clean snapshot: {e}")
-
-    # Start new process with complete customized details
-    player_id = req.player_id
-    player_name = req.player_name
-
-    # If youtube, try to detect player name from video title using Kaggle dataset
-    if "youtube.com" in req.source or "youtu.be" in req.source:
-        try:
-            import yt_dlp
-            ydl_opts = {'quiet': True, 'no_warnings': True}
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(req.source, download=False)
-                title = info.get('title', '')
-                logger.info(f"Detected YouTube video title: {title}")
-                
-                # Check Kaggle dataset for matching name
-                import csv
-                kaggle_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kaggle_football_injuries.csv")
-                if os.path.exists(kaggle_file):
-                    with open(kaggle_file, newline='', encoding='utf-8') as csvfile:
-                        reader = csv.DictReader(csvfile)
-                        for row in reader:
-                            name = row['PlayerName']
-                            # Check if the player's name or last name is in the title
-                            last_name = name.split()[-1] if len(name.split()) > 1 else name
-                            if name.lower() in title.lower() or last_name.lower() in title.lower():
-                                player_name = name
-                                player_id = name.lower().replace(" ", "_")
-                                logger.info(f"Auto-detected player {player_name} from video title via Kaggle dataset match!")
-                                break
-        except Exception as e:
-            logger.error(f"Failed to extract title from YouTube: {e}")
-
-    env = os.environ.copy()
-    env["CAMERA_SOURCE"] = req.source
-    env["PLAYER_ID"] = player_id
-    env["PLAYER_NAME"] = player_name
-    env["PLAYER_NUMBER"] = str(req.player_number)
-    env["PLAYER_POSITION"] = req.player_position
-    env["SIMULATE"] = "true" if req.simulate else "false"
-    
-    if req.source.lower() == "camera":
-        env["CAMERA_SOURCE"] = "0"
-        
-    script_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pose_analyzer.py")
-    
-    try:
-        analysis_process = subprocess.Popen(
-            [sys.executable, script_path],
-            env=env,
-            cwd=os.path.dirname(os.path.abspath(__file__))
-        )
-        logger.info(f"Started pose analyzer subprocess PID: {analysis_process.pid} on source: {req.source}")
-        return {"status": "success", "pid": analysis_process.pid, "message": f"Started analysis on {req.source}"}
-    except Exception as e:
-        logger.error(f"Failed to start pose analyzer: {e}")
-        return {"status": "error", "message": str(e)}
-
-@app.post("/stop-analysis")
-async def stop_analysis():
-    global analysis_process
-    
-    # Auto-generate a rapport for the active player when analysis stops
-    for pid, p in PLAYERS_DB.items():
+async def _auto_generate_session_reports():
+    """Generate and persist PDF reports for players analyzed during the ended session."""
+    for pid, p in list(PLAYERS_DB.items()):
         if p.get("status") in ["CRITICAL", "HIGH RISK", "WARNING", "SAFE", "OUT (INJURED)", "RED", "YELLOW", "GREEN"]:
             status = p.get("status", "SAFE")
             risk = p.get("risk_score", 0.0)
-            
-            # Calculate Rehab Plan and Estimated Return
+
             estimated_return = "Immediat"
             rehab_plan = "Aucune reeducation requise. Le joueur est apte."
             recommendation = "Aucune action requise."
-            if status == "CRITICAL" or status == "OUT (INJURED)" or status == "RED":
+            if status in ("CRITICAL", "OUT (INJURED)", "RED"):
                 recommendation = "Retirer le joueur immediatement."
-                # Check for knee joint injury vs shoulder
                 features = p.get("features", {})
                 if features.get("unstable_knee_detected") or features.get("limp_detected"):
                     estimated_return = "6-9 mois"
                     rehab_plan = (
-                        "PLAN DE REEDUCATION (6-9 MOIS) - FOOTBALL (RAJA) :\n"
-                        "- Mois 1 : Controle de l'oedeme, flexion passive (<90 deg), renforcement du haut du corps. Nutrition : Proteines 2g/kg, collagene (10g/j), Vitamine C & Omega-3 (anti-inflammatoire).\n"
-                        "- Mois 2 : Flexion a 120 deg, marche normale sans bequilles, squats legers guides. Nutrition : Calcium (1000mg/j), Vitamine D (2000 UI/j), apport calorique controle.\n"
-                        "- Mois 3 : Flexion complete, proprioception active sur presse legere. Sport : Natation (bras uniquement, pas de brasse). Nutrition : Hydratation elevee (>3L/j), antioxydants (baies, epinards).\n"
-                        "- Mois 4-5 : Course rectiligne progressive sur tapis/pelouse. Sport : Footing continu leger et presse a cuisses. Nutrition : Augmentation des glucides complexes (riz, avoine) pour l'effort.\n"
-                        "- Mois 6-7 : Entrainement d'agilite avec changements de direction lineaires et pivots legers. Sport : Echelle de rythme, passes au sol sur le terrain du Raja. Nutrition : Creatine (3-5g/j).\n"
-                        "- Mois 8-9 : Integration progressive aux entrainements collectifs et tests physiques de match. Sport : Duels avec contact et match d'entrainement. Nutrition : Repas riche en glucides pre-effort."
+                        "PLAN DE REEDUCATION (6-9 MOIS) - PROTOCOLES ELITE :\n"
+                        "- Mois 1 : Controle de l'oedeme, flexion passive (<90 deg), renforcement du haut du corps. Nutrition : Proteines 2g/kg, collagene (10g/j), Vitamine C & Omega-3.\n"
+                        "- Mois 2 : Flexion a 120 deg, marche normale sans bequilles, squats legers guides. Nutrition : Calcium (1000mg/j), Vitamine D (2000 UI/j).\n"
+                        "- Mois 3 : Flexion complete, proprioception active sur presse legere. Sport : Natation (bras uniquement). Nutrition : Hydratation (>3L/j), antioxydants.\n"
+                        "- Mois 4-5 : Course rectiligne progressive sur tapis/pelouse. Sport : Footing continu leger.\n"
+                        "- Mois 6-7 : Entrainement d'agilite avec changements de direction lineaires et pivots legers. Nutrition : Creatine (3-5g/j).\n"
+                        "- Mois 8-9 : Integration progressive aux entrainements collectifs et tests physiques de match."
                     )
                 else:
                     estimated_return = "2-4 semaines"
                     rehab_plan = (
                         "PLAN DE REEDUCATION DE L'EPAULE (2-4 SEMAINES) :\n"
-                        "- Semaine 1 : Echarpe d'immobilisation de l'epaule, glacage (3x/j), mobilite passive poignet/doigts. Nutrition : Aliments anti-inflammatoires (poissons gras, avoine, baies).\n"
-                        "- Semaine 2 : Exercices pendulaires (Codman), mobilite passive assistee (<90 deg). Nutrition : Whey proteine, antioxydants. Activite : Velo elliptique sans impact.\n"
-                        "- Semaines 3-4 : Amplitude active complete, renforcement progressif avec elastiques legers. Nutrition : Magnesium, hydratation reguliere. Activite : Passes au pied, gainage dynamique."
+                        "- Semaine 1 : Echarpe d'immobilisation, glacage (3x/j), mobilite passive poignet/doigts. Nutrition : Anti-inflammatoires (poissons gras, baies).\n"
+                        "- Semaine 2 : Exercices pendulaires (Codman), mobilite passive assistee (<90 deg). Activite : Velo elliptique sans impact.\n"
+                        "- Semaines 3-4 : Amplitude active complete, renforcement progressif avec elastiques legers. Activite : Passes au pied, gainage dynamique."
                     )
             elif status == "HIGH RISK":
                 recommendation = "Surveiller le joueur de pres."
@@ -1414,7 +1464,7 @@ async def stop_analysis():
                     "- Semaines 2-3 : Physiotherapie et mobilite active. Nutrition : Apports proteiques stables.\n"
                     "- Semaine 4 : Entrainement individuel leger sur le terrain. Nutrition : Glucides complexes."
                 )
-            elif status == "WARNING" or status == "YELLOW":
+            elif status in ("WARNING", "YELLOW"):
                 recommendation = "Surveiller le joueur de pres."
                 estimated_return = "1-2 semaines"
                 rehab_plan = (
@@ -1424,8 +1474,7 @@ async def stop_analysis():
                 )
 
             medical_matches = p.get("medical_matches", [])
-            medical_match_str = ", ".join(medical_matches) if medical_matches else "None"
-            
+            medical_match_str = ", ".join(medical_matches) if medical_matches else "Aucun"
             features = p.get("features", {})
             abnormalities = []
             if features.get("limp_detected"): abnormalities.append("Boiterie / Asymetrie de la marche")
@@ -1433,17 +1482,16 @@ async def stop_analysis():
             if features.get("fall_detected"): abnormalities.append("Chute")
             if features.get("unstable_knee_detected"): abnormalities.append("Instabilite articulaire du genou")
             if features.get("shoulder_tilt_detected") or features.get("shoulder_guarding_detected"): abnormalities.append("Traumatisme de l'epaule / Protection")
-            
             event_type = ", ".join(abnormalities) if abnormalities else "Mouvement normal"
-            
-            # Lookup Kaggle database
+
             history_data = KAGGLE_HISTORY.get(pid, {})
             kaggle_prev_injuries = ", ".join(history_data.get("previous_injuries", [])) or "Aucun"
             kaggle_surgeries = ", ".join(history_data.get("surgeries", [])) or "Aucun"
-            kaggle_repeated = "Oui" if str(history_data.get("repeated_injury_history", "False")).lower() == "true" else "Non"
+            kaggle_repeated = "Oui" if history_data.get("repeated_injury_history", False) else "Non"
 
             report_text = f"""Informations du Joueur :
 - Nom : {p.get('name')}
+- Club : {p.get('club', 'Botola Pro')}
 - Poste : {p.get('position')}
 
 Evenement Detecte :
@@ -1452,10 +1500,10 @@ Evenement Detecte :
 Analyse de l'IA :
 - Score de risque : {risk}
 
-Historique des Blessures Kaggle :
+Historique Medical :
 - Blessures precedentes : {translate_medical_terms(kaggle_prev_injuries)}
 - Chirurgies passees : {translate_medical_terms(kaggle_surgeries)}
-- Profil de blessures repetitives : {translate_medical_terms(kaggle_repeated)}
+- Profil de blessures repetitives : {kaggle_repeated}
 
 Correspondance de l'Historique Medical :
 - {translate_medical_terms(medical_match_str)}
@@ -1469,9 +1517,7 @@ Recommandation :
 Retour Estime au Jeu :
 - {estimated_return}"""
 
-            features_dict = p.get("features", {})
-            metrics = compute_recovery_metrics(status, features_dict)
-
+            metrics = compute_recovery_metrics(status, features)
             rapport = MedicalRapport(
                 player_id=pid,
                 player_name=p.get("name", "Unknown"),
@@ -1479,7 +1525,7 @@ Retour Estime au Jeu :
                 status=status,
                 description=report_text,
                 treatment_plan=rehab_plan,
-                comments=f"Rapport d'analyse automatique genere.",
+                comments="Rapport d'analyse automatique genere.",
                 timestamp=datetime.now().strftime("%H:%M:%S"),
                 recovery_duration=metrics["recovery_duration"],
                 confidence_score=metrics["confidence_score"],
@@ -1488,59 +1534,115 @@ Retour Estime au Jeu :
                 early_return_risk=metrics["early_return_risk"],
                 rehab_phases=metrics["rehab_phases"],
                 workload_progression=metrics["workload_progression"],
-                health_score=metrics["health_score"]
+                health_score=metrics["health_score"],
             )
             timestamp_str = datetime.now().strftime("%Y%m%d%H%M%S")
             pdf_filename = f"static/rapports/Rapport_{pid}_{timestamp_str}.pdf"
             generate_pdf_rapport(rapport.dict(), pdf_filename)
-            pdf_url = pdf_filename
-            
-            rapport.pdf_url = pdf_url
-            RAPPORTS_DB.append(rapport.dict())
-            
-            # Broadcast to clients
+            rapport.pdf_url = pdf_filename
+            rap_dict = rapport.dict()
+            RAPPORTS_DB.insert(0, rap_dict)
+            db.save_report(rap_dict)
+
             try:
                 await manager.broadcast({
                     "type": "RAPPORT_SIGNED",
                     "player_id": rapport.player_id,
                     "player_name": rapport.player_name,
                     "doctor_name": rapport.doctor_name,
-                    "rapport": rapport.dict(),
-                    "pdf_url": pdf_url,
-                    "message": f"Rapport automatique genere par l'IA pour {rapport.player_name} ({rapport.status})"
+                    "rapport": rap_dict,
+                    "pdf_url": pdf_filename,
+                    "message": f"Rapport automatique genere par l'IA pour {rapport.player_name} ({rapport.status})",
                 })
             except Exception as e:
                 logger.error(f"Error broadcasting rapport: {e}")
 
-    if analysis_process and analysis_process.poll() is None:
-        logger.info("Stopping analysis process...")
+@app.post("/start-analysis")
+async def start_analysis(req: StartAnalysisRequest):
+    video_worker.stop()
+    PLAYERS_DB.clear()
+
+    # Broadcast current session reset (keeping historical reports intact!)
+    try:
+        await manager.broadcast({
+            "type": "SNAPSHOT",
+            "players": [],
+            "alerts": ALERTS_LOG,
+            "rapports": RAPPORTS_DB,
+        })
+    except Exception as e:
+        logger.error(f"Error broadcasting clean snapshot: {e}")
+
+    player_id = req.player_id
+    player_name = req.player_name
+
+    # Auto-match YouTube title if YouTube link
+    if "youtube.com" in req.source or "youtu.be" in req.source:
         try:
-            analysis_process.terminate()
-            analysis_process.wait(timeout=2)
-            msg = "Analysis stopped and rapport auto-generated."
+            import yt_dlp
+            with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
+                info = ydl.extract_info(req.source, download=False)
+                title = info.get("title", "")
+                for pid, prof in KAGGLE_HISTORY.items():
+                    name = prof["name"]
+                    last_name = name.split()[-1] if len(name.split()) > 1 else name
+                    if name.lower() in title.lower() or last_name.lower() in title.lower():
+                        player_name = name
+                        player_id = pid
+                        break
         except Exception as e:
-            logger.error(f"Error terminating process: {e}")
-            try:
-                analysis_process.kill()
-            except Exception:
-                pass
-            msg = "Analysis process force-killed."
-        analysis_process = None
-        return {"status": "success", "message": msg}
-    return {"status": "success", "message": "No active analysis process running, but reports generated."}
+            logger.error(f"Failed to extract title from YouTube: {e}")
+
+    medical_profile = KAGGLE_HISTORY.get(player_id, {})
+    loop = asyncio.get_running_loop()
+
+    try:
+        video_worker.start(
+            source=req.source,
+            player_id=player_id,
+            player_name=player_name,
+            player_number=req.player_number,
+            player_position=req.player_position,
+            medical_profile=medical_profile,
+            simulate=req.simulate,
+            target_color=req.target_color,
+            loop_video=req.loop_video,
+            loop=loop,
+            on_report=process_analysis_dict,
+            on_complete=_auto_generate_session_reports,
+        )
+        logger.info(f"Started in-process VideoAnalysisWorker for {player_name} on source={req.source}")
+        return {"status": "success", "pid": os.getpid(), "message": f"Analyse demarree sur {req.source}"}
+    except Exception as e:
+        logger.error(f"Failed to start video worker: {e}")
+        return {"status": "error", "message": str(e)}
+
+@app.post("/stop-analysis")
+async def stop_analysis():
+    was_running = video_worker.is_running
+    video_worker.stop()
+    await _auto_generate_session_reports()
+    msg = "Analyse arretee et rapport genere." if was_running else "Aucune analyse active, rapports mis a jour."
+    return {"status": "success", "message": msg}
 
 @app.get("/analysis-status")
 def get_analysis_status():
-    global analysis_process
-    is_running = analysis_process is not None and analysis_process.poll() is None
-    pid = analysis_process.pid if is_running else None
-    return {"running": is_running, "pid": pid}
+    st = video_worker.stats
+    return {
+        "running": st["running"],
+        "pid": os.getpid() if st["running"] else None,
+        "fps": st["fps"],
+        "latency_ms": st["latency_ms"],
+        "source": st["source"],
+        "player_id": st["player_id"],
+        "pose_backend": st["pose_backend"],
+    }
 
 @app.post("/sign-rapport")
 async def sign_rapport(rapport: MedicalRapport, request: Request):
     if not rapport.doctor_name or rapport.doctor_name == "Dr. Jenkins":
         rapport.doctor_name = "Dr. Safety"
-        
+
     pid = rapport.player_id
     p_info = PLAYERS_DB.get(pid, {})
     features = p_info.get("features", {})
@@ -1554,35 +1656,34 @@ async def sign_rapport(rapport: MedicalRapport, request: Request):
         rapport.rehab_phases = metrics["rehab_phases"]
         rapport.workload_progression = metrics["workload_progression"]
         rapport.health_score = metrics["health_score"]
-        
+
     history_data = KAGGLE_HISTORY.get(pid, {})
     if history_data:
-        kaggle_prev_injuries = ", ".join(history_data.get("previous_injuries", [])) or "None"
-        kaggle_surgeries = ", ".join(history_data.get("surgeries", [])) or "None"
-        kaggle_repeated = "Yes" if str(history_data.get("repeated_injury_history", "False")).lower() == "true" else "No"
-        
-        kaggle_block = f"\n\nHistorique medical Kaggle :\n- Blessures anterieures : {translate_medical_terms(kaggle_prev_injuries)}\n- Chirurgies passees : {translate_medical_terms(kaggle_surgeries)}\n- Risque de recidive : {translate_medical_terms(kaggle_repeated)}"
-        if "Historique medical Kaggle" not in rapport.description:
+        kaggle_prev_injuries = ", ".join(history_data.get("previous_injuries", [])) or "Aucun"
+        kaggle_surgeries = ", ".join(history_data.get("surgeries", [])) or "Aucun"
+        kaggle_repeated = "Oui" if history_data.get("repeated_injury_history", False) else "Non"
+
+        kaggle_block = f"\n\nHistorique medical :\n- Blessures anterieures : {translate_medical_terms(kaggle_prev_injuries)}\n- Chirurgies passees : {translate_medical_terms(kaggle_surgeries)}\n- Risque de recidive : {kaggle_repeated}"
+        if "Historique medical" not in rapport.description:
             rapport.description += kaggle_block
 
-    # Generate PDF
     timestamp_str = datetime.now().strftime("%Y%m%d%H%M%S")
     pdf_filename = f"static/rapports/Rapport_{rapport.player_id}_{timestamp_str}.pdf"
     generate_pdf_rapport(rapport.dict(), pdf_filename)
-    pdf_url = pdf_filename
-    
-    rapport.pdf_url = pdf_url
-    RAPPORTS_DB.append(rapport.dict())
-    
-    # Broadcast to all clients
+
+    rapport.pdf_url = pdf_filename
+    rap_dict = rapport.dict()
+    RAPPORTS_DB.insert(0, rap_dict)
+    db.save_report(rap_dict)
+
     await manager.broadcast({
         "type": "RAPPORT_SIGNED",
         "player_id": rapport.player_id,
         "player_name": rapport.player_name,
         "doctor_name": rapport.doctor_name,
-        "rapport": rapport.dict(),
-        "pdf_url": pdf_url,
-        "message": f"Rapport clinique signe par le Dr. {rapport.doctor_name} pour {rapport.player_name} ({rapport.status})"
+        "rapport": rap_dict,
+        "pdf_url": pdf_filename,
+        "message": f"Rapport clinique signe par le Dr. {rapport.doctor_name} pour {rapport.player_name} ({rapport.status})",
     })
     return {"status": "success", "message": "Rapport signe avec succes"}
 

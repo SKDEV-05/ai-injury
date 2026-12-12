@@ -1,0 +1,20 @@
+# Python environments & caches
+backend/.venv/
+.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+backend/.pytest_cache/
+
+# Local SQLite database
+backend/safety.db
+*.db
+
+# Node / Next.js dependencies & build cache
+frontend/node_modules/
+frontend/.next/
+
+# OS & logs
+.DS_Store
+Thumbs.db
+*.log
